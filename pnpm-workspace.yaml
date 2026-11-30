@@ -20,3 +20,6 @@ strictPeerDependencies: true
 engineStrict: true
 
 autoDedupe: true
+
+lockfile:
+  includeResolutionSettings: true
