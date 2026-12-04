@@ -38,7 +38,7 @@ function recordingApi(): CommentApi & { posted: Map<number, Array<string>> } {
   return {
     posted,
     listCommentBodies: async (issue) => Promise.resolve(posted.get(issue) ?? []),
-    createComment: async (issue, body) => {
+    createComment: async (issue, body): Promise<void> => {
       posted.set(issue, [...(posted.get(issue) ?? []), body]);
       return Promise.resolve();
     },
