@@ -7,4 +7,7 @@ export default defineConfig({
     node: true,
   },
   extends: [baseConfig, typescriptConfig],
+  options: {
+    typeCheck: true,
+  },
 });
