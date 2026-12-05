@@ -52,7 +52,8 @@ jobs:
       - name: Install dependencies
         uses: marcalexiei/github-actions/setup-node-and-pnpm@ca12eedd13dfae68453cddabb907892cc76994a7 # v4.2.2
         with:
-          save-cache: false
+          cache: false
+          ignore-scripts: true
 
       # `dist/` is gitignored, so `pnpm release` commits this build for the tag.
       - name: Build the bundle
