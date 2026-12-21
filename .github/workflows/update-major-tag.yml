@@ -37,7 +37,9 @@ defaults:
 jobs:
   update-major-tag:
     name: Update major tag
-    environment: release
+    environment:
+      name: release
+      deployment: false
 
     # A prerelease must not move the tag everyone is pinned to.
     # Null, and so allowed, on a dispatch.

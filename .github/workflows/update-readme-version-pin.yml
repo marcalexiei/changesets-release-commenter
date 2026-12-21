@@ -31,7 +31,9 @@ env:
 jobs:
   update-readme-version-pin:
     name: Update README version pin
-    environment: release
+    environment:
+      name: release
+      deployment: false
 
     # Nobody should be told to pin a prerelease. Null, and so allowed, on a dispatch.
     if: ${{ !github.event.release.prerelease }}
