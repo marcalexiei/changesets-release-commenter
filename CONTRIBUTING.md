@@ -1,5 +1,9 @@
 # Contributing
 
+## Setup
+
+<https://marcalexiei.github.io/contribute/setup-pnpm-nvm.html>
+
 ```bash
 pnpm install
 pnpm typecheck
@@ -20,28 +24,15 @@ repository is absent or `gh` cannot read it (it is private), so it runs locally 
 
 ## Changesets
 
-Every user-facing change needs a changeset — this action reads them to attribute a release, so a
-missing one means the PR goes unmentioned in its own comments.
+Every user-facing change needs a [changeset](https://marcalexiei.github.io/contribute/release-changesets.html#add-a-changeset): this action
+reads them to attribute a release, so a missing one means the PR goes unmentioned in its own comments.
 
-```bash
-pnpm changeset
-```
+Its summary opens with a conventional-commit title. Add a short description only if the title leaves
+something unsaid.
 
-Write the body as a conventional-commit title, then a short description only if the title leaves
-something unsaid:
+## Commit rules
 
-```markdown
----
-'changesets-release-commenter': minor
----
-
-feat: credit the action in a comment footer
-
-Sits before the hidden marker, so a thread carrying a comment from an earlier version still
-deduplicates.
-```
-
-The title becomes the CHANGELOG entry, so it reads best in the same shape as the commit log.
+<https://marcalexiei.github.io/contribute/commit-rules.html>
 
 ## Releasing
 
