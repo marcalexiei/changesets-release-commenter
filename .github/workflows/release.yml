@@ -33,6 +33,10 @@ jobs:
     permissions:
       contents: read # the app token, not GITHUB_TOKEN, does the writing
 
+    outputs:
+      published: ${{ steps.changesets.outputs.published }}
+      published-packages: ${{ steps.changesets.outputs['published-packages'] }}
+
     steps:
       # GITHUB_TOKEN events start no workflows, so CI would never run on the version PR.
       - name: Create release helper token
@@ -75,3 +79,30 @@ jobs:
           publish-script: pnpm release
           commit-message: 'chore: version'
           pr-title: 'chore: version'
+
+  comment:
+    name: Comment on the released PRs
+    needs: release
+    if: ${{ needs.release.outputs.published == 'true' }}
+
+    runs-on: ubuntu-26.04
+
+    timeout-minutes: 10
+
+    permissions:
+      contents: read # required to check out the repository
+      pull-requests: write # comments on the shipped PRs
+      issues: write # comments on the issues those PRs close
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the action reads the history before the release commit
+          persist-credentials: false
+
+      # Pinned like any user's: `dist/` is only in the release commits.
+      - name: Comment
+        uses: marcalexiei/changesets-release-commenter@05af9622283286a660465ac50f552b7f4151377e # v0.4.0
+        with:
+          published-packages: ${{ needs.release.outputs['published-packages'] }}

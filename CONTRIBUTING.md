@@ -41,4 +41,5 @@ something unsaid.
 `vX` tag to it, so the major ref always points at a built bundle.
 
 `pnpm bump` and `pnpm release` drive that from CI; neither is meant to be run by hand on a clone.
-Publishing also opens a PR that pins the README example to the new tag's commit.
+Publishing also opens a PR that pins the README example to the new tag's commit, and the release
+workflow then runs the action, pinned to an earlier release, to comment on the PRs it shipped.
