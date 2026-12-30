@@ -380,7 +380,7 @@ async function collect(uncached: CollectOptions): Promise<Released> {
 
   // Dependents always come from the changelog: only it records why a package was republished.
   // After every direct one, so a dependent never shadows a direct mention from another pass.
-  if (options.includeDependents && released.size > 0) {
+  if (options.includeDependents) {
     for (const pass of passes) {
       // oxlint-disable-next-line no-await-in-loop
       await collectDependents(pass, released);

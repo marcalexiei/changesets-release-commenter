@@ -53,14 +53,19 @@ function markerFor(markerId: string, refs: ReadonlyArray<string>): string {
   return `<!-- ${markerId}:${refs.toSorted().join(',')} -->`;
 }
 
+/** What a comment leads with: the dependents stand in when no direct package was published. */
+function leadingRefs(entry: ReleaseEntry): Array<string> {
+  return [...(entry.direct.size > 0 ? entry.direct : entry.dependents)];
+}
+
 /**
- * Whether a comment already names every one of `direct`. Dependents are left out of the match,
- * so a change in how they resolve, or `include-dependents`, does not post the release again.
+ * Whether a comment already names every one of `leading`. Other dependents are left out of the
+ * match, so a change in how they resolve, or `include-dependents`, does not post the release again.
  */
 function alreadyCommented(
   bodies: ReadonlyArray<string>,
   markerId: string,
-  direct: ReadonlyArray<string>,
+  leading: ReadonlyArray<string>,
 ): boolean {
   const prefix = `<!-- ${markerId}:`;
   return bodies.some((body) =>
@@ -73,7 +78,7 @@ function alreadyCommented(
           return false;
         }
         const refs = new Set(rest.slice(0, end).split(','));
-        return direct.every((ref) => refs.has(ref));
+        return leading.every((ref) => refs.has(ref));
       }),
   );
 }
@@ -106,16 +111,15 @@ function renderList(options: RenderOptions, refs: ReadonlyArray<string>): string
  * the dependents are how it reaches people. Merging them would overstate what changed in each.
  */
 function renderBody(options: RenderOptions, lead: string, entry: ReleaseEntry): string {
-  const direct = [...entry.direct];
   const dependents = [...entry.dependents];
-  const sections = [`${lead}\n\n${renderList(options, direct)}`];
-  if (dependents.length > 0) {
+  const sections = [`${lead}\n\n${renderList(options, leadingRefs(entry))}`];
+  if (entry.direct.size > 0 && dependents.length > 0) {
     sections.push(`Also republished with this change:\n\n${renderList(options, dependents)}`);
   }
   if (options.footer) {
     sections.push(FOOTER);
   }
-  const marker = markerFor(options.markerId, [...direct, ...dependents]);
+  const marker = markerFor(options.markerId, [...entry.direct, ...dependents]);
   return `${sections.join('\n\n')}\n\n${marker}`;
 }
 
@@ -123,7 +127,7 @@ async function post(options: CommentOptions, request: PostRequest): Promise<Outc
   const { kind, number, entry } = request;
   try {
     const existing = await options.api.listCommentBodies(number);
-    if (alreadyCommented(existing, options.markerId, [...entry.direct])) {
+    if (alreadyCommented(existing, options.markerId, leadingRefs(entry))) {
       info(`  ${kind} #${number}: already commented, skipping`);
       return { kind, number, result: 'already-commented' };
     }

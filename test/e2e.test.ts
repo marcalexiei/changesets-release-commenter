@@ -148,6 +148,26 @@ describe('a release, from the repository to the comments it posts', () => {
     expect(directsOf(viaChangelog)).toEqual(directsOf(released));
   });
 
+  it('credits a PR through its dependents alone when no published package was changed', async () => {
+    const published = [{ name: 'fixture-plugin-a', version: '1.0.1' }];
+    const lookup = pullRequestFromSubject(repo);
+    const viaDependents = await collect({
+      cwd: repo.cwd,
+      published,
+      tags: await resolveTags(repo.cwd, published),
+      resolveVia: 'changesets',
+      includeDependents: true,
+      // Without PR 6, which changed the published package, nothing is credited directly.
+      commitToPullRequest: async (sha) => {
+        const pr = await lookup(sha);
+        return pr === 6 ? null : pr;
+      },
+    });
+    expect(serializeReleased(viaDependents)).toEqual({
+      5: { direct: [], dependents: ['fixture-plugin-a@1.0.1'] },
+    });
+  });
+
   it('posts nothing the second time, because the marker is already on the thread', async () => {
     const before = counts();
     await postAll(released);

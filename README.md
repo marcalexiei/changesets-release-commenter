@@ -131,13 +131,14 @@ dot notation parses as a subtraction.
    - **`auto`** (default) — `changesets`, falling back to `changelog`. Both give identical output,
      so `auto` changes only the number of API calls.
 3. With `include-dependents` (default), also attributes packages republished _because_ of the
-   change, listed separately.
+   change, listed separately. They are the only ones listed when the changed package itself was not
+   published, such as a private one bundled into them.
 4. Comments on each PR, then on the issues those PRs close, unioning the packages when several PRs
    close the same one.
 
 Re-running is a no-op: each comment carries a marker holding its package set, and a thread whose
 marker already names every directly-changed package is skipped. Dependents are left out of that
-match, so turning `include-dependents` on or off does not post again.
+match unless they are all there is, so turning `include-dependents` on or off does not post again.
 
 The job summary lists what each PR shipped in and what happened on each thread: commented,
 skipped, not posted in a dry run, or failed. One failed thread does not stop the others; the run

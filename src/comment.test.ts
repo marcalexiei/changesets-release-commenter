@@ -82,6 +82,38 @@ describe('renderBody', () => {
   });
 });
 
+describe('a PR whose own package was not published', () => {
+  const entry = { direct: new Set<string>(), dependents: new Set(['app@1.0.1']) };
+
+  it('lists the dependents it shipped in, with no empty list before them', () => {
+    expect(renderBody(base, '🚀 Released in:', entry)).toBe(
+      '🚀 Released in:\n\n- [`app@1.0.1`](https://github.com/o/r/releases/tag/app%401.0.1)\n\n' +
+        '<!-- changesets-release-commenter:app@1.0.1 -->',
+    );
+  });
+
+  it('is skipped only when a marker names those dependents', async () => {
+    const results: Array<string> = [];
+    for (const ref of ['app@1.0.0', 'app@1.0.1']) {
+      const api: CommentApi = {
+        listCommentBodies: async () => Promise.resolve([markerFor(base.markerId, [ref])]),
+        createComment: async () => Promise.resolve(),
+        closingIssues: async () => Promise.resolve([]),
+      };
+      // oxlint-disable-next-line no-await-in-loop
+      const outcomes = await comment({
+        ...base,
+        released: new Map([[1, entry]]),
+        api,
+        commentOn: 'prs',
+        dryRun: false,
+      });
+      results.push(...outcomes.map((outcome) => outcome.result));
+    }
+    expect(results).toEqual(['commented', 'already-commented']);
+  });
+});
+
 describe('the footer', () => {
   it('sits between the packages and the marker, so the marker still ends the body', () => {
     expect(
