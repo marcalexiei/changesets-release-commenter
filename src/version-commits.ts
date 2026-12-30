@@ -7,10 +7,22 @@ import type { PublishedPackage } from './types.js';
 /** How far back from the tag to look for the version commits this publish shipped. */
 const VERSION_SEARCH_DEPTH = 100;
 
-/** The `.changeset/*.md` files a commit consumed, ignoring the folder's own README. */
+/**
+ * The `.changeset/*.md` files a commit consumed, ignoring the folder's own README.
+ * `--no-renames` because a prerelease moves them to `.changeset/pre/` instead of deleting them.
+ */
 async function deletedChangesets(cwd: string, sha: string): Promise<Array<string>> {
   const files = await gitLines(
-    ['diff', '--diff-filter=D', '--name-only', `${sha}~1`, sha, '--', '.changeset/*.md'],
+    [
+      'diff',
+      '--no-renames',
+      '--diff-filter=D',
+      '--name-only',
+      `${sha}~1`,
+      sha,
+      '--',
+      '.changeset/*.md',
+    ],
     cwd,
   );
   return files.filter((file) => !file.endsWith('/README.md'));

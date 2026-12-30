@@ -124,7 +124,8 @@ dot notation parses as a subtraction.
 2. Finds the PRs the release shipped (`resolve-via`):
    - **`changesets`** — the `.changeset/*.md` files the release consumed, read at the release
      commit's parent. Their front matter names the packages as the author declared them, so this
-     works with **any** changelog generator; one API call per changeset.
+     works with **any** changelog generator; one API call per changeset. In prerelease mode, each
+     prerelease reports its own changesets, and the stable release reports them all again.
    - **`changelog`** — `/pull/N` links in the `*CHANGELOG.md` diff, attributed to the package
      owning each file. Zero API calls, but needs `@changesets/changelog-github`.
    - **`auto`** (default) — `changesets`, falling back to `changelog`. Both give identical output,

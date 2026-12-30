@@ -120,10 +120,13 @@ function addDependent(released: Released, pr: number, ref: string): void {
  * release has already consumed. Changesets calls it before versioning; we run after.
  */
 async function commitThatAddedFile(cwd: string, ref: string, file: string): Promise<string | null> {
-  return gitOrNull(
-    ['log', '--diff-filter=A', '--max-count=1', '--format=%H', ref, '--', file],
+  // A prerelease's version commit moved it to `pre/`; the PR added it one folder up.
+  const added = file.replace('.changeset/pre/', '.changeset/');
+  const sha = await gitOrNull(
+    ['log', '--diff-filter=A', '--max-count=1', '--format=%H', ref, '--', added],
     cwd,
   );
+  return sha === '' ? null : sha;
 }
 
 /** The packages one consumed changeset shipped, keyed by the PR that introduced it. */
