@@ -60,6 +60,27 @@ describe('parseDependencyBumps', () => {
     expect(parseDependencyBumps(diff).map((bump) => bump.sha)).toEqual(['aaaaaaa', 'bbbbbbb']);
   });
 
+  it('reads the bare commit changelog-git writes, one per line', () => {
+    const diff = [
+      '+++ b/p/CHANGELOG.md',
+      '+- Updated dependencies [aaaaaaa]',
+      '+- Updated dependencies [bbbbbbb]',
+      '+  - fixture-utils@1.1.0',
+    ].join('\n');
+    expect(parseDependencyBumps(diff).map((bump) => bump.sha)).toEqual(['aaaaaaa', 'bbbbbbb']);
+  });
+
+  it('reads a linked commit once, and one changelog-github could not link', () => {
+    const diff = [
+      '+++ b/p/CHANGELOG.md',
+      '+- Updated dependencies [[`aaaaaaa`](https://github.com/o/r/commit/aaaaaaabbbbbbb), `ccccccc`]:',
+    ].join('\n');
+    expect(parseDependencyBumps(diff).map((bump) => bump.sha)).toEqual([
+      'aaaaaaabbbbbbb',
+      'ccccccc',
+    ]);
+  });
+
   it('ignores direct entries, which are not dependency bumps', () => {
     const diff = [
       '+++ b/p/CHANGELOG.md',

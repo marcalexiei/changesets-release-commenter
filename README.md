@@ -132,7 +132,9 @@ dot notation parses as a subtraction.
      so `auto` changes only the number of API calls.
 3. With `include-dependents` (default), also attributes packages republished _because_ of the
    change, listed separately. They are the only ones listed when the changed package itself was not
-   published, such as a private one bundled into them.
+   published, such as a private one bundled into them. The cause is read from the changelog's
+   `Updated dependencies` lines, so this needs `@changesets/changelog-github` or
+   `@changesets/changelog-git`, the Changesets default.
 4. Comments on each PR, then on the issues those PRs close, unioning the packages when several PRs
    close the same one.
 

@@ -225,9 +225,15 @@ function parseChangelogDiff(diff: string): Array<ChangelogEntry> {
 }
 
 /**
- * `Updated dependencies [[`sha`](…/commit/sha), …]:` lines, keyed by the changelog they landed in.
+ * A commit on an `Updated dependencies` line: linked by `@changesets/changelog-github`, or a bare
+ * `[sha]` from `@changesets/changelog-git`. The lookahead skips the text of a link already matched.
+ */
+const BUMP_COMMIT =
+  /\/commit\/(?<linked>[0-9a-f]{7,40})|[[`](?<bare>[0-9a-f]{7,40})[\]`](?!\]?\()/gu;
+
+/**
+ * The commits on each `Updated dependencies` line, keyed by the changelog they landed in.
  * The commit identifies the change that caused the bump, which resolves to the PR that made it.
- * Only `@changesets/changelog-github` writes those links; other generators yield nothing here.
  */
 function parseDependencyBumps(diff: string): Array<{ path: string; sha: string }> {
   const out: Array<{ path: string; sha: string }> = [];
@@ -237,8 +243,8 @@ function parseDependencyBumps(diff: string): Array<{ path: string; sha: string }
     if (line.startsWith('+++ b/')) {
       path = line.slice('+++ b/'.length).trim();
     } else if (line.startsWith('+') && line.includes('Updated dependencies')) {
-      for (const match of line.matchAll(/\/commit\/(?<sha>[0-9a-f]{7,40})/gu)) {
-        const sha = match.groups?.sha ?? '';
+      for (const match of line.matchAll(BUMP_COMMIT)) {
+        const sha = match.groups?.linked ?? match.groups?.bare ?? '';
         const key = `${path}#${sha}`;
         if (sha !== '' && !seen.has(key)) {
           seen.add(key);
@@ -276,8 +282,14 @@ async function collectDependents(pass: Pass, released: Released): Promise<void> 
   }
 
   for (const { path, sha } of bumps) {
+    // In full, so it shares the cached lookup of the changeset the same commit added.
     // oxlint-disable-next-line no-await-in-loop
-    const pr = await options.commitToPullRequest(sha);
+    const full = await gitOrNull(
+      ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`],
+      options.cwd,
+    );
+    // oxlint-disable-next-line no-await-in-loop
+    const pr = await options.commitToPullRequest(full ?? sha);
     if (pr !== null) {
       // oxlint-disable-next-line no-await-in-loop
       const ref = await refForChangelog(pass, path);
