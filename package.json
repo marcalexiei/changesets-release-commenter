@@ -20,24 +20,24 @@
     "@actions/core": "3.0.1",
     "@actions/exec": "3.0.0",
     "@actions/github": "9.1.1",
-    "@changesets/git": "4.0.1",
+    "@changesets/git": "4.0.2",
     "@changesets/parse": "1.1.0",
     "@octokit/plugin-retry": "8.1.1",
     "@octokit/plugin-throttling": "11.0.5"
   },
   "devDependencies": {
-    "@changesets/changelog-github": "1.0.1",
-    "@changesets/cli": "3.0.2",
-    "@marcalexiei/oxfmt-config": "2.0.1",
+    "@changesets/changelog-github": "2.0.1",
+    "@changesets/cli": "3.2.0",
+    "@marcalexiei/oxfmt-config": "2.0.2",
     "@marcalexiei/oxlint-config": "1.13.3",
     "@types/node": "24.13.4",
-    "knip": "6.35.1",
-    "oxfmt": "0.72.0",
-    "oxlint": "1.96.0",
-    "oxlint-tsgolint": "7.0.2009",
-    "rolldown": "1.2.8",
-    "typescript": "7.0.2",
-    "vitest": "5.0.0"
+    "knip": "6.58.0",
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "rolldown": "1.6.0",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
   },
   "engines": {
     "node": "24.x"
