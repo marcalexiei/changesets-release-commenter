@@ -1,9 +1,10 @@
-import { info } from '@actions/core';
+import { info, warning } from '@actions/core';
 import { deepenCloneBy, getAllTags, isRepoShallow } from '@changesets/git';
 import { parseChangesetFile } from '@changesets/parse';
 
 import { git, gitLines, gitOrNull, gitSucceeds } from './git.js';
 import type { PublishedPackage, ReleaseEntry, Released, ResolveVia } from './types.js';
+import { errorMessage } from './util.js';
 import { deletedChangesets, readManifest, resolveVersionShas } from './version-commits.js';
 
 interface CollectOptions {
@@ -129,6 +130,16 @@ async function commitThatAddedFile(cwd: string, ref: string, file: string): Prom
   return sha === '' ? null : sha;
 }
 
+/** The packages a changeset names. One that cannot be read must not cost the others their comments. */
+function changesetPackages(file: string, contents: string): Array<string> {
+  try {
+    return parseChangesetFile(contents).releases.map((release) => release.name);
+  } catch (error: unknown) {
+    warning(`${file}: skipped, ${errorMessage(error)}`);
+    return [];
+  }
+}
+
 /** The packages one consumed changeset shipped, keyed by the PR that introduced it. */
 async function resolveChangeset(
   pass: Pass,
@@ -142,9 +153,9 @@ async function resolveChangeset(
     return null;
   }
 
-  const names = parseChangesetFile(contents).releases.map((release) => release.name);
+  const names = changesetPackages(file, contents);
   if (names.length === 0) {
-    info(`  ${file}: no packages in front matter`);
+    info(`  ${file}: no packages to credit`);
     return null;
   }
 
