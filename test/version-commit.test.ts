@@ -57,6 +57,18 @@ describe('a shallow clone', () => {
   });
 });
 
+describe('a changeset added in the first commit of the repository', () => {
+  it('is credited like any other', async () => {
+    repo.git('switch', '--quiet', '--orphan', 'fresh');
+    repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.1' }));
+    repo.write('.changeset/first.md', "---\n'fixture': patch\n---\n\nFirst\n");
+    repo.commit('feat: first (#1)');
+    consume('.changeset/first.md');
+
+    expect(await shippedBy('1.0.2')).toEqual([1]);
+  });
+});
+
 /** 1.0.2 was not published because the changeset 1.0.3 consumed was already pending. */
 const supersede = (): void => {
   repo.write('.changeset/first.md', "---\n'fixture': patch\n---\n\nFirst\n");

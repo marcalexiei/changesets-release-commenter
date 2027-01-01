@@ -92,6 +92,9 @@ function isLower(version: string, than: string): boolean {
 
 /** Whether a commit put a package back to a lower version, as reverting a version commit does. */
 async function revertsVersions(cwd: string, sha: string): Promise<boolean> {
+  if ((await reachParent(cwd, sha)) !== 'reached') {
+    return false;
+  }
   const bumps = await versionBumps(cwd, sha);
   return [...bumps.values()].some(({ from, to }) => from !== undefined && isLower(to, from));
 }
