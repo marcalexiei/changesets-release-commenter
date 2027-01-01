@@ -145,13 +145,20 @@ match unless they are all there is, so turning `include-dependents` on or off do
 
 The job summary lists what each PR shipped in and what happened on each thread: commented,
 skipped, not posted in a dry run, or failed. One failed thread does not stop the others; the run
-fails at the end, and re-running retries only those.
+fails at the end, and re-running retries only those. If the issues a PR closes cannot be read, every
+issue waits for the re-run, so that none gets a second comment.
 
 ## Limits
 
 - `closingIssuesReferences` only sees closing keywords in the PR body. Issues closed by hand, or
   referenced only in a commit message, are missed.
-- A changeset committed straight to the default branch has no PR, so it is skipped.
+- A changeset committed straight to the default branch has no PR, so it is skipped. If a release has
+  no other, `auto` falls back to the changelog, where a PR its text links to is credited instead;
+  `resolve-via: changesets` prevents that.
+- Changesets must be consumed on the branch the release is tagged on. Ones consumed on a `develop`
+  branch that is then merged into `main` resolve only through the changelog.
+- When the first version of a new package is never published, the PRs in it go uncredited: with no
+  earlier tag, it cannot be told from a version released before the repository had tags.
 - Prereleases made with Changesets v2 resolve only through the changelog, so they need
   `@changesets/changelog-github`.
 - A shallow clone is deepened automatically, but `fetch-depth: 0` starts deep and is faster.

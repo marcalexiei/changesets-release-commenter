@@ -164,7 +164,7 @@ interface IssueEntry extends ReleaseEntry {
 
 /**
  * issue -> the packages and PRs that closed it, unioned across every PR in the release. A PR
- * whose closing issues cannot be read is reported in `failures`, and its issues go uncommented.
+ * whose closing issues cannot be read is reported in `failures`.
  */
 async function groupIssues(
   options: CommentOptions,
@@ -198,6 +198,10 @@ async function groupIssues(
         for (const ref of released.dependents) {
           entry.dependents.add(ref);
         }
+        // One PR's dependent can be what another changed directly.
+        for (const ref of entry.direct) {
+          entry.dependents.delete(ref);
+        }
         entry.prs.add(pr);
         issues.set(issue, entry);
       } else {
@@ -212,6 +216,11 @@ async function commentOnIssues(options: CommentOptions): Promise<Array<Outcome>>
   info('Resolving closed issues:');
   const outcomes: Array<Outcome> = [];
   const issues = await groupIssues(options, outcomes);
+  if (outcomes.length > 0) {
+    // Any of these issues may be missing a PR, and a re-run would then comment on it again.
+    info('Leaving every issue to a re-run, since some PRs could not be read.');
+    return outcomes;
+  }
   if (issues.size > 0) {
     info('Commenting on issues:');
   }

@@ -174,7 +174,7 @@ describe('a thread that fails', () => {
     ]);
   });
 
-  it('reports a PR whose closing issues cannot be read, and comments on the others', async () => {
+  it('leaves every issue to a re-run when the ones a PR closes cannot be read', async () => {
     const posted: Array<number> = [];
     const outcomes = await run({
       listCommentBodies: async () => Promise.resolve([]),
@@ -188,7 +188,7 @@ describe('a thread that fails', () => {
           : Promise.resolve([{ number: pr * 10, repo: 'o/r' }]),
     });
 
-    expect(posted).toEqual([1, 2, 3, 20, 30]);
+    expect(posted).toEqual([1, 2, 3]);
     expect(outcomes.filter((outcome) => outcome.result === 'failed')).toEqual([
       {
         kind: 'PR',
@@ -196,6 +196,34 @@ describe('a thread that fails', () => {
         result: 'failed',
         error: 'reading the issues it closes: timeout',
       },
+    ]);
+  });
+});
+
+describe('an issue closed by several PRs', () => {
+  it('lists a package once when one PR changed it and another only republished it', async () => {
+    const bodies: Array<string> = [];
+    await comment({
+      ...base,
+      linkReleases: false,
+      released: new Map([
+        [5, { direct: new Set(['utils@1.1.0']), dependents: new Set(['app@1.0.1']) }],
+        [6, { direct: new Set(['app@1.0.1']), dependents: new Set<string>() }],
+      ]),
+      api: {
+        listCommentBodies: async () => Promise.resolve([]),
+        createComment: async (_issue, body) => {
+          bodies.push(body);
+          return Promise.resolve();
+        },
+        closingIssues: async () => Promise.resolve([{ number: 99, repo: 'o/r' }]),
+      },
+      commentOn: 'issues',
+      dryRun: false,
+    });
+    expect(bodies).toEqual([
+      '🚀 Fixed by #5, #6, released in:\n\n- `app@1.0.1`\n- `utils@1.1.0`\n\n' +
+        '<!-- changesets-release-commenter:app@1.0.1,utils@1.1.0 -->',
     ]);
   });
 });
