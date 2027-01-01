@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { collect, resolveTags } from '../src/collect.js';
 import type { PublishedPackage, ResolveVia } from '../src/types.js';
 import { serializeReleased } from '../src/util.js';
-import { resolveVersionShas } from '../src/version-commits.js';
+import { resolveVersionCommits } from '../src/version-commits.js';
 
 import { pullRequestFromSubject } from './fixtures/git.js';
 import type { Repo } from './fixtures/git.js';
@@ -85,7 +85,7 @@ describe('a publish that ships two version commits', () => {
     expect(await shipped(published, 'changelog')).toEqual(expected);
   });
 
-  it('stops at a version commit that bumped nothing to a published version', async () => {
+  it('leaves out a version commit that bumped nothing to a published version', async () => {
     expect(await shipped([{ name: 'fixture-plugin-a', version: '1.0.2' }], 'changesets')).toEqual({
       7: { direct: ['fixture-plugin-a@1.0.2'], dependents: [] },
     });
@@ -103,7 +103,8 @@ describe('a shallow clone that ends between the two version commits', () => {
     const head = shallow.git('rev-parse', 'HEAD').trim();
     const earlier = repo.git('rev-parse', 'HEAD~2').trim();
 
-    expect(await resolveVersionShas(shallow.cwd, head, published)).toEqual([head, earlier]);
+    const commits = await resolveVersionCommits(shallow.cwd, head, published);
+    expect(commits.map(({ sha }) => sha)).toEqual([head, earlier]);
   });
 
   it('warns when it cannot deepen', async () => {
@@ -112,7 +113,8 @@ describe('a shallow clone that ends between the two version commits', () => {
     const head = shallow.git('rev-parse', 'HEAD').trim();
     vi.mocked(warning).mockClear();
 
-    expect(await resolveVersionShas(shallow.cwd, head, published)).toEqual([head]);
+    const commits = await resolveVersionCommits(shallow.cwd, head, published);
+    expect(commits.map(({ sha }) => sha)).toEqual([head]);
     expect(vi.mocked(warning)).toHaveBeenCalledWith(
       expect.stringContaining('before fixture-utils reached its version commit'),
     );

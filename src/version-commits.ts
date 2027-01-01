@@ -1,7 +1,7 @@
 import { info, warning } from '@actions/core';
 import { deepenCloneBy, getAllTags, isRepoShallow } from '@changesets/git';
 
-import { gitLines, gitOrNull, gitSucceeds } from './git.js';
+import { gitFiles, gitLines, gitOrNull, gitSucceeds } from './git.js';
 import type { PublishedPackage } from './types.js';
 import { tagCandidates } from './util.js';
 
@@ -80,17 +80,16 @@ async function versionBumps(cwd: string, sha: string): Promise<Map<string, Bump>
     ['diff', '--name-only', `${sha}~1`, sha, '--', '*package.json'],
     cwd,
   );
+  const manifests = await gitFiles(
+    files.flatMap((file) => [`${sha}~1:${file}`, `${sha}:${file}`]),
+    cwd,
+  );
   const bumps = new Map<string, Bump>();
   for (const file of files) {
-    // oxlint-disable-next-line no-await-in-loop
-    const [after, before] = await Promise.all([
-      gitOrNull(['show', `${sha}:${file}`], cwd),
-      gitOrNull(['show', `${sha}~1:${file}`], cwd),
-    ]);
-    const { name, version } = readManifest(after);
-    const from = readManifest(before).version;
-    if (name !== undefined && version !== undefined && version !== from) {
-      bumps.set(name, { from, to: version });
+    const { version: from } = readManifest(manifests.get(`${sha}~1:${file}`) ?? null);
+    const { name, version: to } = readManifest(manifests.get(`${sha}:${file}`) ?? null);
+    if (name !== undefined && to !== undefined && to !== from) {
+      bumps.set(name, { from, to });
     }
   }
   return bumps;
@@ -118,6 +117,22 @@ async function parentOf(cwd: string, sha: string): Promise<string | null> {
   return gitOrNull(args, cwd);
 }
 
+/** Which versions have a release tag, and so were shipped by an earlier publish. */
+function releasedVersions(tags: ReadonlySet<string>): (pkg: PublishedPackage) => boolean {
+  const ownTags = new Set([...tags].map((tag) => tag.slice(0, Math.max(tag.lastIndexOf('@'), 0))));
+  return (pkg) => {
+    const [own = '', bare = ''] = tagCandidates(pkg);
+    // A package tagged by name does not use `v<version>`, which then released something else.
+    return tags.has(own) || (!ownTags.has(pkg.name) && tags.has(bare));
+  };
+}
+
+interface VersionCommit {
+  sha: string;
+  /** Packages it bumped to a version an earlier publish shipped, so not to credit to this one. */
+  alreadyReleased: ReadonlySet<string>;
+}
+
 /** Each published package, followed down its versions until one an earlier publish shipped. */
 class VersionTrail {
   /** name -> the version whose commit to find next. */
@@ -127,20 +142,23 @@ class VersionTrail {
   /** name -> commits of its untagged versions, dropped unless an older one has a tag. */
   readonly #superseded = new Map<string, Array<string>>();
   readonly shipped = new Set<string>();
-  readonly #tags: ReadonlySet<string>;
+  readonly #isReleased: (pkg: PublishedPackage) => boolean;
 
-  constructor(published: ReadonlyArray<PublishedPackage>, tags: ReadonlySet<string>) {
+  constructor(
+    published: ReadonlyArray<PublishedPackage>,
+    isReleased: (pkg: PublishedPackage) => boolean,
+  ) {
     this.#pending = new Map(published.map((pkg) => [pkg.name, pkg.version]));
     this.unexplained = new Set(this.#pending.keys());
-    this.#tags = tags;
+    this.#isReleased = isReleased;
   }
 
   get done(): boolean {
     return this.#pending.size === 0;
   }
 
-  /** Follow the packages `sha` bumped, or return false when it bumped none of them. */
-  follow(sha: string, bumps: ReadonlyMap<string, Bump>): boolean {
+  /** Follow the packages `sha` bumped to the version looked for, if any. */
+  follow(sha: string, bumps: ReadonlyMap<string, Bump>): void {
     const followed = [...bumps].filter(([name, bump]) => this.#pending.get(name) === bump.to);
     for (const [name, { from }] of followed) {
       if (this.unexplained.delete(name)) {
@@ -150,7 +168,7 @@ class VersionTrail {
       }
       if (from === undefined) {
         this.#pending.delete(name);
-      } else if (tagCandidates({ name, version: from }).some((tag) => this.#tags.has(tag))) {
+      } else if (this.#isReleased({ name, version: from })) {
         this.#pending.delete(name);
         for (const commit of this.#superseded.get(name) ?? []) {
           this.shipped.add(commit);
@@ -159,7 +177,6 @@ class VersionTrail {
         this.#pending.set(name, from);
       }
     }
-    return followed.length > 0;
   }
 }
 
@@ -190,14 +207,17 @@ async function readHistory(
  * The tag names the version commit, or a build committed on top of it. A version commit also
  * publishes nothing while another changeset is pending, so the next publish ships its bumps too:
  * either the exact version published now, or an untagged one that a later version commit
- * superseded. A commit that bumped none of them is an earlier release, and ends the walk.
+ * superseded. Commits that bumped none of them are passed over: a private package's, or a release
+ * that went out while one of these failed to publish.
  */
-async function resolveVersionShas(
+async function resolveVersionCommits(
   cwd: string,
   releaseSha: string,
   published: ReadonlyArray<PublishedPackage>,
-): Promise<Array<string>> {
-  const trail = new VersionTrail(published, await getAllTags(cwd));
+): Promise<Array<VersionCommit>> {
+  const isReleased = releasedVersions(await getAllTags(cwd));
+  const current = new Map(published.map((pkg) => [pkg.name, pkg.version]));
+  const trail = new VersionTrail(published, isReleased);
   const walked: Array<string> = [];
   let history = await readHistory(cwd, releaseSha);
   let sha = releaseSha;
@@ -222,24 +242,27 @@ async function resolveVersionShas(
     const consumed = history.removals.has(sha) ? await deletedChangesets(cwd, sha) : [];
     if (consumed.length > 0) {
       // oxlint-disable-next-line no-await-in-loop
-      const bumps = await versionBumps(cwd, sha);
-      // One that bumped nothing only renamed or removed a changeset by hand.
-      if (!trail.follow(sha, bumps) && bumps.size > 0) {
-        break;
-      }
+      trail.follow(sha, await versionBumps(cwd, sha));
       walked.push(sha);
     }
     sha = parent;
   }
 
-  const [newest = releaseSha, ...earlier] = walked.filter((commit) => trail.shipped.has(commit));
+  const [newest = releaseSha, ...older] = walked.filter((commit) => trail.shipped.has(commit));
   if (newest !== releaseSha) {
     info(`Version commit ${newest}: the tag names a commit built on top of it`);
   }
-  for (const commit of earlier) {
+  for (const commit of older) {
     info(`Version commit ${commit}: published only now, with ${newest}`);
   }
-  return [newest, ...earlier];
+  return Promise.all(
+    [newest, ...older].map(async (commit) => {
+      const earlier = [...(await versionBumps(cwd, commit))].filter(
+        ([name, { to }]) => current.get(name) !== to && isReleased({ name, version: to }),
+      );
+      return { sha: commit, alreadyReleased: new Set(earlier.map(([name]) => name)) };
+    }),
+  );
 }
 
-export { deletedChangesets, isShallowBoundary, parentOf, readManifest, resolveVersionShas };
+export { deletedChangesets, isShallowBoundary, parentOf, readManifest, resolveVersionCommits };

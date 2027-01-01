@@ -20,6 +20,33 @@ async function gitLines(args: ReadonlyArray<string>, cwd: string): Promise<Array
   return stdout.split('\n').filter((line) => line !== '');
 }
 
+/** The contents of each `<commit>:<path>` that exists, read by one process however many there are. */
+async function gitFiles(specs: ReadonlyArray<string>, cwd: string): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  if (specs.length === 0) {
+    return files;
+  }
+  const { stdout } = await getExecOutput('git', ['cat-file', '--batch'], {
+    cwd,
+    silent: true,
+    input: Buffer.from(`${specs.join('\n')}\n`),
+  });
+  // Each is a `<sha> blob <size>` line, that many bytes and a newline, or one `<spec> missing` line.
+  let rest = Buffer.from(stdout);
+  for (const spec of specs) {
+    const start = rest.indexOf('\n') + 1;
+    const size = / blob (?<size>\d+)$/u.exec(rest.subarray(0, start - 1).toString())?.groups?.size;
+    if (size === undefined) {
+      rest = rest.subarray(start);
+    } else {
+      const end = start + Number(size);
+      files.set(spec, rest.subarray(start, end).toString());
+      rest = rest.subarray(end + 1);
+    }
+  }
+  return files;
+}
+
 /** Same, but `null` instead of throwing — for lookups that are allowed to miss. */
 async function gitOrNull(args: ReadonlyArray<string>, cwd: string): Promise<string | null> {
   try {
@@ -39,4 +66,4 @@ async function gitSucceeds(args: ReadonlyArray<string>, cwd: string): Promise<bo
   }
 }
 
-export { git, gitLines, gitOrNull, gitSucceeds };
+export { git, gitFiles, gitLines, gitOrNull, gitSucceeds };

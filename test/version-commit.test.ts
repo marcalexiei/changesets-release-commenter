@@ -194,7 +194,7 @@ describe('a tag that names a commit built on top of the version commit', () => {
     expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
   });
 
-  it('stops at a version commit that bumped nothing to the published version', async () => {
+  it('leaves out a version commit that bumped nothing to the published version', async () => {
     repo.write('filler.txt', 'filler\n');
     repo.commit('chore: filler');
     repo.tag('v1.0.2');

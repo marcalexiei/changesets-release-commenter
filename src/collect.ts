@@ -10,7 +10,7 @@ import {
   isShallowBoundary,
   parentOf,
   readManifest,
-  resolveVersionShas,
+  resolveVersionCommits,
 } from './version-commits.js';
 
 interface CollectOptions {
@@ -216,7 +216,7 @@ async function collectViaChangesets(pass: Pass): Promise<Released> {
       for (const name of resolved.names) {
         const ref = refFor(name);
         if (ref === null) {
-          info(`  ${file}: ${name} not in published-packages`);
+          info(`  ${file}: ${name} not released by this publish`);
         } else {
           add(released, resolved.pr, ref);
         }
@@ -416,8 +416,12 @@ async function collect(uncached: CollectOptions): Promise<Released> {
     throw new Error(`${releaseSha}~1 is unreachable. Use fetch-depth: 0.`);
   }
 
-  const versionShas = await resolveVersionShas(cwd, releaseSha, published);
-  const passes = versionShas.map((versionSha): Pass => ({ options, versionSha, refFor }));
+  const versionCommits = await resolveVersionCommits(cwd, releaseSha, published);
+  const passes = versionCommits.map(({ sha, alreadyReleased }): Pass => ({
+    options,
+    versionSha: sha,
+    refFor: (name) => (alreadyReleased.has(name) ? null : refFor(name)),
+  }));
   const released: Released = new Map();
   for (const pass of passes) {
     // oxlint-disable-next-line no-await-in-loop
