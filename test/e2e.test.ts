@@ -27,11 +27,6 @@ const CLOSING = new Map([
   [6, []],
 ]);
 
-/** The direct packages each PR shipped in, as a plain object the assertions can read. */
-function directsOf(map: Released): Record<string, Array<string>> {
-  return Object.fromEntries([...map].map(([pr, entry]) => [pr, [...entry.direct].toSorted()]));
-}
-
 /** Records what was posted, and replays it so a second run sees its own comments. */
 function recordingApi(): CommentApi & { posted: Map<number, Array<string>> } {
   const posted = new Map<number, Array<string>>();
@@ -75,11 +70,9 @@ describe('a release, from the repository to the comments it posts', () => {
     repo = checkout(workspaceBase());
     tags = await resolveTags(repo.cwd, PUBLISHED);
     released = await collect({
-      repo: 'o/r',
       cwd: repo.cwd,
       published: PUBLISHED,
       tags,
-      resolveVia: 'changesets',
       includeDependents: true,
       commitToPullRequest: pullRequestFromSubject(repo),
     });
@@ -123,11 +116,9 @@ describe('a release, from the repository to the comments it posts', () => {
     const looked: Array<string> = [];
     const lookup = pullRequestFromSubject(repo);
     await collect({
-      repo: 'o/r',
       cwd: repo.cwd,
       published: PUBLISHED,
       tags,
-      resolveVia: 'changesets',
       includeDependents: true,
       commitToPullRequest: async (sha) => {
         looked.push(sha);
@@ -138,28 +129,13 @@ describe('a release, from the repository to the comments it posts', () => {
     expect(new Set(looked).size).toBe(2);
   });
 
-  it('resolves the same packages through either route', async () => {
-    const viaChangelog = await collect({
-      repo: 'o/r',
-      cwd: repo.cwd,
-      published: PUBLISHED,
-      tags,
-      resolveVia: 'changelog',
-      includeDependents: true,
-      commitToPullRequest: pullRequestFromSubject(repo),
-    });
-    expect(directsOf(viaChangelog)).toEqual(directsOf(released));
-  });
-
   it('credits a PR through its dependents alone when no published package was changed', async () => {
     const published = [{ name: 'fixture-plugin-a', version: '1.0.1' }];
     const lookup = pullRequestFromSubject(repo);
     const viaDependents = await collect({
-      repo: 'o/r',
       cwd: repo.cwd,
       published,
       tags: await resolveTags(repo.cwd, published),
-      resolveVia: 'changesets',
       includeDependents: true,
       // Without PR 6, which changed the published package, nothing is credited directly.
       commitToPullRequest: async (sha) => {

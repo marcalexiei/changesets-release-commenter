@@ -59,22 +59,18 @@ const commitToPullRequest = async (sha: string): Promise<number | null> => {
 
 describe.runIf(reachable)('collect against the playground', () => {
   for (const { name, published, expected } of releases) {
-    for (const resolveVia of ['changesets', 'changelog'] as const) {
-      it(`resolves ${name} via ${resolveVia}`, async () => {
-        const released = await collect({
-          repo: REPO,
-          cwd,
-          published,
-          tags: await resolveTags(cwd, published),
-          resolveVia,
-          includeDependents: false,
-          commitToPullRequest,
-        });
-        const obj = Object.fromEntries(
-          [...released].map(([pr, entry]) => [pr, [...entry.direct].toSorted()]),
-        );
-        expect(obj).toEqual(expected);
-      }, 60_000);
-    }
+    it(`resolves ${name}`, async () => {
+      const released = await collect({
+        cwd,
+        published,
+        tags: await resolveTags(cwd, published),
+        includeDependents: false,
+        commitToPullRequest,
+      });
+      const obj = Object.fromEntries(
+        [...released].map(([pr, entry]) => [pr, [...entry.direct].toSorted()]),
+      );
+      expect(obj).toEqual(expected);
+    }, 60_000);
   }
 });

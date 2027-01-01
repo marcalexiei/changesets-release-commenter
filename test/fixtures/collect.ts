@@ -12,11 +12,9 @@ async function shippedFrom(
 ): Promise<ReturnType<typeof serializeReleased>> {
   const published = Object.entries(versions).map(([name, version]) => ({ name, version }));
   const released = await collect({
-    repo: 'o/r',
     cwd: repo.cwd,
     published,
     tags: await resolveTags(repo.cwd, published),
-    resolveVia: 'changesets',
     includeDependents: true,
     commitToPullRequest: pullRequestFromSubject(repo),
     ...overrides,

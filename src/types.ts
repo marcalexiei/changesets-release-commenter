@@ -14,8 +14,6 @@ interface ReleaseEntry {
 /** PR number -> what it shipped in. */
 type Released = Map<number, ReleaseEntry>;
 
-type ResolveVia = 'auto' | 'changesets' | 'changelog';
-
 type CommentOn = 'both' | 'prs' | 'issues';
 
-export type { CommentOn, PublishedPackage, Released, ReleaseEntry, ResolveVia };
+export type { CommentOn, PublishedPackage, Released, ReleaseEntry };

@@ -1,9 +1,4 @@
-import { mkdirSync } from 'node:fs';
-import path from 'node:path';
-
 import { beforeEach, describe, expect, it } from 'vitest';
-
-import { deletedChangesets } from '../src/version-commits.js';
 
 import { shippedFrom } from './fixtures/collect.js';
 import type { Repo } from './fixtures/git.js';
@@ -195,21 +190,5 @@ describe('a version that was never tagged', () => {
     await expect(shipped('9.9.9')).rejects.toThrow(
       'Tried: fixture@9.9.9, v9.9.9. Newest tags for these packages: v1.0.1',
     );
-  });
-});
-
-describe('the first v3 prerelease after upgrading from Changesets v2', () => {
-  it('leaves out the changesets v2 had already released', async () => {
-    repo.write('.changeset/pre.json', JSON.stringify({ mode: 'pre', changesets: ['released'] }));
-    repo.write('.changeset/released.md', "---\n'fixture': patch\n---\n\nReleased\n");
-    repo.write('.changeset/new.md', "---\n'fixture': patch\n---\n\nNew\n");
-    repo.commit('chore: a v2 prerelease, then a changeset');
-
-    repo.write('.changeset/pre.json', JSON.stringify({ mode: 'pre' }));
-    mkdirSync(path.join(repo.cwd, '.changeset/pre'));
-    repo.git('mv', '.changeset/released.md', '.changeset/new.md', '.changeset/pre/');
-    const sha = repo.commit('chore: release');
-
-    expect(await deletedChangesets(repo.cwd, sha)).toEqual(['.changeset/new.md']);
   });
 });

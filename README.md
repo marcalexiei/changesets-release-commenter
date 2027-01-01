@@ -25,7 +25,7 @@ opened a `cli` bug report wants the `cli` version, not a list of four.
   no per-package attribution either.
 
 It reads the changesets the release consumed, so the attribution is the one Changesets itself
-used — no guessing from file paths, no dependency on a particular changelog generator.
+used — no guessing from file paths, and no changelog read, so any generator works, or none.
 
 ## Usage
 
@@ -102,7 +102,6 @@ dot notation parses as a subtraction.
 | `published-packages` | —, required                    | The `published-packages` output of `changesets/action`.                |
 | `github-token`       | `${{ github.token }}`          | Needs `pull-requests: write` and `issues: write`.                      |
 | `comment-on`         | `both`                         | `both`, `prs`, or `issues`.                                            |
-| `resolve-via`        | `auto`                         | `auto`, `changesets`, or `changelog`. See **How it works**.            |
 | `include-dependents` | `true`                         | Also report packages republished because they depend on a changed one. |
 | `link-releases`      | `true`                         | Link each `package@version` to its GitHub release page.                |
 | `footer`             | `true`                         | Add a line crediting this action at the end of each comment.           |
@@ -121,21 +120,14 @@ dot notation parses as a subtraction.
    `v<version>` otherwise. Never `HEAD`, which on a `workflow_run` checkout may have moved past the
    release. An earlier version commit that was never published on its own (a changeset was
    pending when it merged) is included too, recognized by a version that has no tag.
-2. Finds the PRs the release shipped (`resolve-via`):
-   - **`changesets`** — the `.changeset/*.md` files the release consumed, read at the release
-     commit's parent. Their front matter names the packages as the author declared them, so this
-     works with **any** changelog generator; one API call per changeset. In prerelease mode, each
-     prerelease reports its own changesets, and the stable release reports them all again.
-   - **`changelog`** — the first `/pull/N` link to this repository in each entry the `*CHANGELOG.md`
-     diff adds, attributed to the package owning each file. Zero API calls, but needs
-     `@changesets/changelog-github`.
-   - **`auto`** (default) — `changesets`, falling back to `changelog`. Both give identical output,
-     so `auto` changes only the number of API calls.
+2. Finds the PRs the release shipped from the `.changeset/*.md` files it consumed, read at the
+   release commit's parent. Their front matter names the packages as the author declared them. In
+   prerelease mode, each prerelease reports its own changesets, and the stable release reports them
+   all again.
 3. With `include-dependents` (default), also attributes packages republished _because_ of the
    change, listed separately. They are the only ones listed when the changed package itself was not
-   published, such as a private one bundled into them. The cause is read from the changelog's
-   `Updated dependencies` lines, so this needs `@changesets/changelog-github` or
-   `@changesets/changelog-git`, the Changesets default.
+   published, such as a private one bundled into them. They are the packages the release commit
+   bumped whose `package.json` took the new version of the changed one.
 4. Comments on each PR, then on the issues those PRs close, unioning the packages when several PRs
    close the same one.
 
@@ -152,15 +144,10 @@ issue waits for the re-run, so that none gets a second comment.
 
 - `closingIssuesReferences` only sees closing keywords in the PR body. Issues closed by hand, or
   referenced only in a commit message, are missed.
-- A changeset committed straight to the default branch has no PR, so it is skipped. If a release has
-  no other, `auto` falls back to the changelog, where a PR its text links to is credited instead;
-  `resolve-via: changesets` prevents that.
-- Changesets must be consumed on the branch the release is tagged on. Ones consumed on a `develop`
-  branch that is then merged into `main` resolve only through the changelog.
+- Only Changesets v3 is supported. Prereleases made with v2 credit nobody.
+- A changeset committed straight to the default branch has no PR, so it is skipped.
 - When the first version of a new package is never published, the PRs in it go uncredited: with no
   earlier tag, it cannot be told from a version released before the repository had tags.
-- Prereleases made with Changesets v2 resolve only through the changelog, so they need
-  `@changesets/changelog-github`.
 - A shallow clone is deepened automatically, but `fetch-depth: 0` starts deep and is faster.
 
 Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).

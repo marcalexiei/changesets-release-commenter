@@ -97,4 +97,4 @@ async function reachParent(cwd: string, sha: string): Promise<'reached' | 'root'
   return (await isRepoShallow({ cwd })) ? 'cut' : 'root';
 }
 
-export { git, gitFiles, gitLines, gitOrNull, reachParent };
+export { gitFiles, gitLines, gitOrNull, reachParent };

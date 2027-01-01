@@ -1,4 +1,4 @@
-import type { CommentOn, PublishedPackage, ResolveVia } from './types.js';
+import type { CommentOn, PublishedPackage } from './types.js';
 
 function isPublishedPackage(value: unknown): value is PublishedPackage {
   return (
@@ -31,11 +31,6 @@ function parsePublished(raw: string): Array<PublishedPackage> {
   return packages;
 }
 
-const RESOLVE_VIA = [
-  'auto',
-  'changesets',
-  'changelog',
-] as const satisfies ReadonlyArray<ResolveVia>;
 const COMMENT_ON = ['both', 'prs', 'issues'] as const satisfies ReadonlyArray<CommentOn>;
 
 /** Narrow a raw input to one of `allowed`, failing with a message that names the options. */
@@ -51,4 +46,4 @@ function oneOf<Option extends string>(
   return match;
 }
 
-export { COMMENT_ON, oneOf, parsePublished, RESOLVE_VIA };
+export { COMMENT_ON, oneOf, parsePublished };

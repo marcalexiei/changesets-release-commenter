@@ -18,10 +18,6 @@ inputs:
     description: 'What to comment on: `both`, `prs`, or `issues`.'
     required: false
     default: 'both'
-  resolve-via:
-    description: 'How to find the shipped PRs: `auto`, `changesets`, or `changelog`.'
-    required: false
-    default: 'auto'
   marker-id:
     description: 'Hidden marker used to avoid double-posting. Must differ from other comment ids on the thread.'
     required: false

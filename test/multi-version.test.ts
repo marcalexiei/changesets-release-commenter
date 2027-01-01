@@ -53,12 +53,8 @@ describe('a publish that ships two version commits', () => {
     7: { direct: ['fixture-plugin-a@1.0.2'], dependents: [] },
   };
 
-  it('attributes the earlier one too, via changesets', async () => {
+  it('attributes the earlier one too', async () => {
     expect(await shippedFrom(repo, versions)).toEqual(expected);
-  });
-
-  it('attributes the earlier one too, via the changelog', async () => {
-    expect(await shippedFrom(repo, versions, { resolveVia: 'changelog' })).toEqual(expected);
   });
 
   it('leaves out a version commit that bumped nothing to a published version', async () => {

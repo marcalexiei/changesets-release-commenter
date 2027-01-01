@@ -141,3 +141,55 @@ describe('a changeset that gives a package the `none` bump', () => {
     });
   });
 });
+
+/** Releases app and lib together, with the range app ends up with. */
+const releaseBoth = (range: string): void => {
+  change(11, 'app');
+  change(12, 'lib');
+  repo.write(
+    'packages/app/package.json',
+    JSON.stringify({ name: 'app', version: '1.0.1', dependencies: { lib: range } }),
+  );
+  release([11, 12], { lib: '1.0.1' });
+  repo.tag('app@1.0.1');
+  repo.tag('lib@1.0.1');
+};
+
+describe('a package released next to one it depends on', () => {
+  beforeEach(() => {
+    repo.write(
+      'packages/app/package.json',
+      JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { lib: '^1.0.0' } }),
+    );
+    repo.commit('chore: depend on lib');
+  });
+
+  it('is its dependent when it took the new version', async () => {
+    releaseBoth('^1.0.1');
+    expect(await shipped({ app: '1.0.1', lib: '1.0.1' })).toEqual({
+      11: direct('app@1.0.1'),
+      12: { direct: ['lib@1.0.1'], dependents: ['app@1.0.1'] },
+    });
+  });
+
+  it('is not when it kept its range', async () => {
+    releaseBoth('^1.0.0');
+    expect(await shipped({ app: '1.0.1', lib: '1.0.1' })).toEqual({
+      11: direct('app@1.0.1'),
+      12: direct('lib@1.0.1'),
+    });
+  });
+});
+
+describe('a release versioned on another branch', () => {
+  it('is followed through the merge that brought it in', async () => {
+    repo.git('switch', '--quiet', '--create', 'develop');
+    change(11, 'app');
+    release([11], { app: '1.0.1' });
+    repo.git('switch', '--quiet', 'main');
+    repo.git('merge', '--quiet', '--no-ff', '--message', 'Merge develop (#50)', 'develop');
+    repo.tag('app@1.0.1');
+
+    expect(await shipped({ app: '1.0.1' })).toEqual({ 11: direct('app@1.0.1') });
+  });
+});

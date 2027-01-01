@@ -1,14 +1,12 @@
-import path from 'node:path';
-
 import { info, warning } from '@actions/core';
 import { getAllTags } from '@changesets/git';
 
-import { gitFiles, gitLines, gitOrNull, reachParent } from './git.js';
+import { gitFiles, gitLines, reachParent } from './git.js';
 import type { PublishedPackage } from './types.js';
 import { tagCandidates } from './util.js';
 
 /** How far back from the tag to look for the version commits this publish shipped. */
-const VERSION_SEARCH_DEPTH = 100;
+const VERSION_SEARCH_DEPTH = 300;
 
 const CHANGESET_FILES = ['.changeset/*.md', ':!*/README.md'];
 
@@ -26,22 +24,20 @@ function readJson(raw: string | null): Record<string, unknown> {
  * The `.changeset/*.md` files a commit consumed, ignoring the folder's own README.
  * `--no-renames` because a prerelease moves them to `.changeset/pre/` instead of deleting them.
  */
-async function deletedChangesets(cwd: string, sha: string): Promise<Array<string>> {
-  const lines = await gitLines(
-    ['diff', '--no-renames', '--name-status', `${sha}~1`, sha, '--', ...CHANGESET_FILES],
+async function consumedChangesets(cwd: string, sha: string): Promise<Array<string>> {
+  return gitLines(
+    [
+      'diff',
+      '--no-renames',
+      '--diff-filter=D',
+      '--name-only',
+      `${sha}~1`,
+      sha,
+      '--',
+      ...CHANGESET_FILES,
+    ],
     cwd,
   );
-  const changes = new Set(lines);
-  // The first prerelease after upgrading from v2 also moves the ones v2 had released.
-  const { changesets } = readJson(await gitOrNull(['show', `${sha}~1:.changeset/pre.json`], cwd));
-  const released = new Set(Array.isArray(changesets) ? changesets.map(String) : []);
-  return lines
-    .filter((line) => line.startsWith('D\t'))
-    .map((line) => line.slice(2))
-    .filter((file) => {
-      const id = path.basename(file, '.md');
-      return !(released.has(id) && changes.has(`A\t.changeset/pre/${id}.md`));
-    });
 }
 
 /** The `name` and `version` fields of a package.json. */
@@ -57,6 +53,27 @@ interface Bump {
   /** Undefined when the commit created the package. */
   from: string | undefined;
   to: string;
+  /** What it depends on and took a new version of, going by the ranges in its package.json. */
+  updated: ReadonlySet<string>;
+}
+
+/** dependency -> range, leaving out the development ones, which publishing does not pass on. */
+function dependencyRanges(raw: string | null): Map<string, unknown> {
+  const { dependencies, peerDependencies, optionalDependencies } = readJson(raw);
+  return new Map(
+    [dependencies, peerDependencies, optionalDependencies].flatMap((ranges) =>
+      Object.entries(ranges ?? {}),
+    ),
+  );
+}
+
+/** The dependencies whose range changed, or is a `workspace:` one, filled in when publishing. */
+function updatedDependencies(before: string | null, after: string | null): ReadonlySet<string> {
+  const old = dependencyRanges(before);
+  const updated = [...dependencyRanges(after)].filter(
+    ([name, range]) => range !== old.get(name) || String(range).startsWith('workspace:'),
+  );
+  return new Set(updated.map(([name]) => name));
 }
 
 /** name -> its bump, for every package.json whose version a commit changed. */
@@ -71,10 +88,12 @@ async function versionBumps(cwd: string, sha: string): Promise<Map<string, Bump>
   );
   const bumps = new Map<string, Bump>();
   for (const file of files) {
-    const { version: from } = readManifest(manifests.get(`${sha}~1:${file}`) ?? null);
-    const { name, version: to } = readManifest(manifests.get(`${sha}:${file}`) ?? null);
+    const before = manifests.get(`${sha}~1:${file}`) ?? null;
+    const after = manifests.get(`${sha}:${file}`) ?? null;
+    const { version: from } = readManifest(before);
+    const { name, version: to } = readManifest(after);
     if (name !== undefined && to !== undefined && to !== from) {
-      bumps.set(name, { from, to });
+      bumps.set(name, { from, to, updated: updatedDependencies(before, after) });
     }
   }
   return bumps;
@@ -130,13 +149,12 @@ async function readHistory(
   cwd: string,
   sha: string,
 ): Promise<{ commits: Array<string>; consuming: Set<string> }> {
-  // One more than is searched, so the list ends early only where the history does.
-  const log = ['log', '--first-parent', `--max-count=${String(VERSION_SEARCH_DEPTH + 1)}`];
-  const commits = await gitLines([...log, '--format=%H', sha], cwd);
-  const consuming = await gitLines(
-    [...log, '--no-renames', '--diff-filter=D', '--format=%H', sha, '--', ...CHANGESET_FILES],
-    cwd,
-  );
+  const log = ['log', '--topo-order', '--full-history', '--no-merges', '--format=%H'];
+  const [commits, consuming] = await Promise.all([
+    // One more than is searched, so the list ends early only where the history does.
+    gitLines([...log, `--max-count=${String(VERSION_SEARCH_DEPTH + 1)}`, sha], cwd),
+    gitLines([...log, '--no-renames', '--diff-filter=D', sha, '--', ...CHANGESET_FILES], cwd),
+  ]);
   return { commits, consuming: new Set(consuming) };
 }
 
@@ -214,4 +232,4 @@ async function resolveVersionCommits(
   }));
 }
 
-export { deletedChangesets, isLower, readManifest, resolveVersionCommits, revertsVersions };
+export { consumedChangesets, isLower, resolveVersionCommits, revertsVersions, versionBumps };

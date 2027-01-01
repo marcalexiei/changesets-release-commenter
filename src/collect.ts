@@ -2,22 +2,19 @@ import { info, warning } from '@actions/core';
 import { deepenCloneBy, getAllTags, isRepoShallow } from '@changesets/git';
 import { parseChangesetFile } from '@changesets/parse';
 
-import { git, gitFiles, gitLines, gitOrNull, reachParent } from './git.js';
-import type { PublishedPackage, Released, ResolveVia } from './types.js';
+import { gitFiles, gitLines, gitOrNull, reachParent } from './git.js';
+import type { PublishedPackage, Released } from './types.js';
 import { errorMessage, mergeEntry, tagCandidates } from './util.js';
 import {
-  deletedChangesets,
-  readManifest,
+  consumedChangesets,
   resolveVersionCommits,
   revertsVersions,
+  versionBumps,
 } from './version-commits.js';
 
 interface CollectOptions {
   cwd: string;
-  /** This repository's `owner/name`, to tell its PR links from another's. */
-  repo: string;
   published: ReadonlyArray<PublishedPackage>;
-  resolveVia: ResolveVia;
   /** From `resolveTags`, which the caller also needs to link each release. */
   tags: ReadonlyMap<string, string>;
   /** Also report packages republished only because they depend on a directly-changed one. */
@@ -37,11 +34,6 @@ interface Pass {
   refFor: RefFor;
   /** `revertsVersions`, cached. */
   reverts: (sha: string) => Promise<boolean>;
-}
-
-interface ChangelogEntry {
-  path: string;
-  pr: number;
 }
 
 /**
@@ -206,188 +198,44 @@ async function resolveChangeset(
 }
 
 /**
- * Route A: the `.changeset/*.md` files this release consumed. They are deleted by the release
- * commit but readable at its parent, and their front matter names the packages exactly as the
- * author declared them. Works with any changelog generator.
+ * What a version commit shipped, from the changesets it consumed and the package.json files it
+ * changed. Changelogs are never read, since any generator can write them.
  */
-async function collectViaChangesets(pass: Pass): Promise<Released> {
+async function collectVersion(pass: Pass): Promise<Released> {
   const { options, versionSha, refFor } = pass;
   const released: Released = new Map();
-  const deleted = await deletedChangesets(options.cwd, versionSha);
+  const consumed = await consumedChangesets(options.cwd, versionSha);
   const specFor = (file: string): string => `${versionSha}~1:${file}`;
   const contents = await gitFiles(
-    deleted.map((file) => specFor(file)),
+    consumed.map((file) => specFor(file)),
     options.cwd,
   );
+  const bumps = await versionBumps(options.cwd, versionSha);
 
-  for (const file of deleted) {
+  for (const file of consumed) {
     // One API call per changeset, serialized so a large release does not trip rate limits.
     // oxlint-disable-next-line no-await-in-loop
     const resolved = await resolveChangeset(pass, file, contents.get(specFor(file)));
     if (resolved !== null) {
-      for (const name of resolved.names) {
+      const { pr, names } = resolved;
+      for (const name of names) {
         const ref = refFor(name);
         if (ref === null) {
           info(`  ${file}: ${name} not released by this publish`);
         } else {
-          credit(released, resolved.pr, { direct: [ref] });
+          credit(released, pr, { direct: [ref] });
+        }
+      }
+      const bumped = names.filter((name) => bumps.has(name));
+      for (const [name, { updated }] of options.includeDependents ? bumps : []) {
+        const ref = refFor(name);
+        if (ref !== null && bumped.some((dependency) => updated.has(dependency))) {
+          credit(released, pr, { dependents: [ref] });
         }
       }
     }
   }
   return released;
-}
-
-/** The lines a changelog diff adds, each with the changelog it landed in. */
-function addedLines(diff: string): Array<{ path: string; line: string }> {
-  const out: Array<{ path: string; line: string }> = [];
-  let path = '';
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('+++ b/')) {
-      path = line.slice('+++ b/'.length).trim();
-    } else if (line.startsWith('+')) {
-      out.push({ path, line: line.slice(1) });
-    }
-  }
-  return out;
-}
-
-/**
- * The PR of each changelog entry a diff adds: the link it opens with, which keeps the old name of a
- * renamed repository, or else its first link to this one, since its text may mention other PRs.
- */
-function parseChangelogDiff(diff: string, repo: string): Array<ChangelogEntry> {
-  const out: Array<ChangelogEntry> = [];
-  let entryHasPr = false;
-  for (const { path, line } of addedLines(diff)) {
-    // An entry's further lines are indented.
-    entryHasPr &&= !/^\S/u.test(line);
-    const own = [...line.matchAll(/\/(?<repo>[\w.-]+\/[\w.-]+)\/pull\/(?<pr>\d+)/gu)].find(
-      (match) =>
-        line.startsWith(`- [#${match.groups?.pr ?? ''}](`) ||
-        match.groups?.repo?.toLowerCase() === repo.toLowerCase(),
-    );
-    if (own !== undefined && !entryHasPr) {
-      entryHasPr = true;
-      out.push({ path, pr: Number(own.groups?.pr) });
-    }
-  }
-  return out;
-}
-
-/**
- * A commit on an `Updated dependencies` line: linked by `@changesets/changelog-github`, or a bare
- * `[sha]` from `@changesets/changelog-git`. The lookahead skips the text of a link already matched.
- */
-const BUMP_COMMIT =
-  /\/commit\/(?<linked>[0-9a-f]{7,40})|[[`](?<bare>[0-9a-f]{7,40})[\]`](?!\]?\()/gu;
-
-/**
- * The commits on each `Updated dependencies` line, keyed by the changelog they landed in.
- * The commit identifies the change that caused the bump, which resolves to the PR that made it.
- */
-function parseDependencyBumps(diff: string): Array<{ path: string; sha: string }> {
-  return addedLines(diff)
-    .filter(({ line }) => line.includes('Updated dependencies'))
-    .flatMap(({ path, line }) =>
-      [...line.matchAll(BUMP_COMMIT)].map(({ groups }) => ({
-        path,
-        sha: groups?.linked ?? groups?.bare ?? '',
-      })),
-    );
-}
-
-/** changelog path -> the published `name@version` of the package owning it, where there is one. */
-async function refsForChangelogs(
-  { options, versionSha, refFor }: Pass,
-  entries: ReadonlyArray<{ path: string }>,
-): Promise<Map<string, string>> {
-  const specFor = (path: string): string =>
-    `${versionSha}:${path.replace(/[^/]*$/u, 'package.json')}`;
-  const paths = [...new Set(entries.map(({ path }) => path))];
-  const manifests = await gitFiles(
-    paths.map((path) => specFor(path)),
-    options.cwd,
-  );
-  const refs = new Map<string, string>();
-  for (const path of paths) {
-    const { name } = readManifest(manifests.get(specFor(path)) ?? null);
-    const ref = name === undefined ? null : refFor(name);
-    if (ref !== null) {
-      refs.set(path, ref);
-    }
-  }
-  return refs;
-}
-
-/**
- * Attribute every transitively-bumped package back to the PR that caused the bump, so a
- * changeset on a shared package still tells the reader which consumer versions carry it.
- */
-async function collectDependents(pass: Pass, released: Released): Promise<void> {
-  const { options, versionSha } = pass;
-  const diff = await git(
-    ['diff', `${versionSha}~1`, versionSha, '--', '*CHANGELOG.md'],
-    options.cwd,
-  );
-  const bumps = parseDependencyBumps(diff);
-  const refs = await refsForChangelogs(pass, bumps);
-  const causeOf = cached(async (sha) => {
-    // In full, so it shares the cached lookup of the changeset the same commit added.
-    const full = await gitOrNull(
-      ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`],
-      options.cwd,
-    );
-    // Changesets names a revert that put changesets back, which is not the change that caused the bump.
-    const reverts = full !== null && (await pass.reverts(full));
-    return reverts ? null : options.commitToPullRequest(full ?? sha);
-  });
-  for (const { path, sha } of bumps) {
-    const ref = refs.get(path);
-    // oxlint-disable-next-line no-await-in-loop
-    const pr = ref === undefined ? null : await causeOf(sha);
-    if (ref !== undefined && pr !== null) {
-      credit(released, pr, { dependents: [ref] });
-    }
-  }
-}
-
-/**
- * Route B: `/pull/N` links in the changelog diff. Zero API calls, but needs a generator that
- * writes them. Dependency-bump lines carry only commit links, so transitive bumps self-exclude.
- */
-async function collectViaChangelog(pass: Pass): Promise<Released> {
-  const { options, versionSha } = pass;
-  const { cwd } = options;
-  const released: Released = new Map();
-  const diff = await git(['diff', `${versionSha}~1`, versionSha, '--', '*CHANGELOG.md'], cwd);
-
-  const entries = parseChangelogDiff(diff, options.repo);
-  const refs = await refsForChangelogs(pass, entries);
-  for (const { path, pr } of entries) {
-    const ref = refs.get(path);
-    if (ref !== undefined) {
-      credit(released, pr, { direct: [ref] });
-    }
-  }
-  return released;
-}
-
-/** The packages each PR's own changeset named, by whichever route is configured. */
-async function collectDirect(pass: Pass): Promise<Released> {
-  if (pass.options.resolveVia === 'changelog') {
-    info('Resolving via changelog PR links:');
-    return collectViaChangelog(pass);
-  }
-
-  info('Resolving via consumed changeset files:');
-  const viaChangesets = await collectViaChangesets(pass);
-  if (viaChangesets.size > 0 || pass.options.resolveVia === 'changesets') {
-    return viaChangesets;
-  }
-
-  info('No changesets resolved — falling back to changelog PR links:');
-  return collectViaChangelog(pass);
 }
 
 async function collect(uncached: CollectOptions): Promise<Released> {
@@ -427,18 +275,12 @@ async function collect(uncached: CollectOptions): Promise<Released> {
   const released: Released = new Map();
   for (const pass of passes) {
     // oxlint-disable-next-line no-await-in-loop
-    const direct = await collectDirect(pass);
-    for (const [pr, entry] of direct) {
+    for (const [pr, entry] of await collectVersion(pass)) {
       credit(released, pr, entry);
-    }
-    // Always from the changelog: only it records why a package was republished.
-    if (options.includeDependents) {
-      // oxlint-disable-next-line no-await-in-loop
-      await collectDependents(pass, released);
     }
   }
 
   return released;
 }
 
-export { collect, parseChangelogDiff, parseDependencyBumps, resolveTags };
+export { collect, resolveTags };

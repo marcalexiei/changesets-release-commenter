@@ -63,11 +63,11 @@ describe('prerelease mode', () => {
   });
 });
 
-it('credits the dependents a real changelog-git release bumped', async () => {
+it('credits the dependents a real release bumped, without a changelog', async () => {
   const workspace = checkout(workspaceBase());
   workspace.write(
     '.changeset/config.json',
-    JSON.stringify({ changelog: '@changesets/changelog-git', baseBranch: 'main' }),
+    JSON.stringify({ changelog: false, baseBranch: 'main' }),
   );
   workspace.write('.changeset/red-ants.md', "---\n'fixture-utils': minor\n---\n\nAnother helper\n");
   workspace.commit('feat(utils): another helper (#7)');
