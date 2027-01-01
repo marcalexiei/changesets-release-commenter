@@ -163,6 +163,27 @@ class VersionTrail {
   }
 }
 
+/** `sha`'s history as far as the clone goes, read at once rather than with a process per commit. */
+async function readHistory(
+  cwd: string,
+  sha: string,
+): Promise<{ parents: Map<string, string>; removals: Set<string> }> {
+  const log = ['log', '--first-parent', `--max-count=${String(VERSION_SEARCH_DEPTH)}`];
+  const commits = await gitLines([...log, '--format=%H %P', sha], cwd);
+  const removals = await gitLines(
+    [...log, '--no-renames', '--diff-filter=D', '--format=%H', sha, '--', '.changeset/*.md'],
+    cwd,
+  );
+  const parents = new Map<string, string>();
+  for (const line of commits) {
+    const [commit = '', parent] = line.split(' ');
+    if (parent !== undefined && parent !== '') {
+      parents.set(commit, parent);
+    }
+  }
+  return { parents, removals: new Set(removals) };
+}
+
 /**
  * Every version commit this publish shipped, newest first, or the tagged commit when none is found.
  *
@@ -178,11 +199,16 @@ async function resolveVersionShas(
 ): Promise<Array<string>> {
   const trail = new VersionTrail(published, await getAllTags(cwd));
   const walked: Array<string> = [];
+  let history = await readHistory(cwd, releaseSha);
   let sha = releaseSha;
   for (let depth = 0; depth < VERSION_SEARCH_DEPTH && !trail.done; depth += 1) {
     // oxlint-disable-next-line no-await-in-loop
-    const parent = await parentOf(cwd, sha);
-    if (parent === null) {
+    if (!history.parents.has(sha) && (await parentOf(cwd, sha)) !== null) {
+      // oxlint-disable-next-line no-await-in-loop
+      history = await readHistory(cwd, sha);
+    }
+    const parent = history.parents.get(sha);
+    if (parent === undefined) {
       // oxlint-disable-next-line no-await-in-loop
       if (trail.unexplained.size > 0 && (await isRepoShallow({ cwd }))) {
         warning(
@@ -193,7 +219,7 @@ async function resolveVersionShas(
       break;
     }
     // oxlint-disable-next-line no-await-in-loop
-    const consumed = await deletedChangesets(cwd, sha);
+    const consumed = history.removals.has(sha) ? await deletedChangesets(cwd, sha) : [];
     if (consumed.length > 0) {
       // oxlint-disable-next-line no-await-in-loop
       const bumps = await versionBumps(cwd, sha);

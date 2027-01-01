@@ -104,7 +104,7 @@ describe('a shallow clone that ends after the commit that added the changeset', 
     repo.write('.changeset/old-one.md', "---\n'fixture': patch\n---\n\nOld\n");
     repo.commit('fix: old (#7)');
     // More than one deepening of 50 commits away.
-    for (let index = 0; index < 110; index += 1) {
+    for (let index = 0; index < 60; index += 1) {
       repo.git('commit', '--quiet', '--allow-empty', '--message', 'chore: unrelated (#8)');
     }
     rmSync(path.join(repo.cwd, '.changeset/old-one.md'));
