@@ -95,6 +95,24 @@ async function versionBumps(cwd: string, sha: string): Promise<Map<string, Bump>
   return bumps;
 }
 
+const collator = new Intl.Collator('en', { numeric: true });
+
+function isLower(version: string, than: string): boolean {
+  const [core = '', prerelease] = version.split(/-(?<prerelease>.*)/u);
+  const [thanCore = '', thanPrerelease] = than.split(/-(?<prerelease>.*)/u);
+  const order = collator.compare(core, thanCore);
+  if (order !== 0 || prerelease === undefined) {
+    return order < 0;
+  }
+  return thanPrerelease === undefined || collator.compare(prerelease, thanPrerelease) < 0;
+}
+
+/** Whether a commit put a package back to a lower version, as reverting a version commit does. */
+async function revertsVersions(cwd: string, sha: string): Promise<boolean> {
+  const bumps = await versionBumps(cwd, sha);
+  return [...bumps.values()].some(({ from, to }) => from !== undefined && isLower(to, from));
+}
+
 /** Whether a shallow clone ends at `sha`, which git then shows as a commit without parents. */
 async function isShallowBoundary(cwd: string, sha: string): Promise<boolean> {
   return (
@@ -265,4 +283,12 @@ async function resolveVersionCommits(
   );
 }
 
-export { deletedChangesets, isShallowBoundary, parentOf, readManifest, resolveVersionCommits };
+export {
+  deletedChangesets,
+  isLower,
+  isShallowBoundary,
+  parentOf,
+  readManifest,
+  resolveVersionCommits,
+  revertsVersions,
+};

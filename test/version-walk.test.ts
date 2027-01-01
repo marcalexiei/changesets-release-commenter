@@ -10,7 +10,7 @@ import { pullRequestFromSubject } from './fixtures/git.js';
 import type { Repo } from './fixtures/git.js';
 import { checkout, workspaceBase } from './fixtures/repos.js';
 
-/** What the walk back from the tag makes of version commits that are not this publish's own. */
+/** Version commits and changesets that are not simply this publish's own. */
 
 let repo: Repo;
 
@@ -122,6 +122,41 @@ describe('a `v<version>` tag from before the repository was a workspace', () => 
     expect(await shipped({ app: '1.0.2' })).toEqual({
       11: direct('app@1.0.2'),
       12: direct('app@1.0.2'),
+    });
+  });
+});
+
+describe('a version commit that was reverted before it was published', () => {
+  it('credits the PRs that wrote the changesets, not the revert that put them back', async () => {
+    change(11, 'app');
+    change(12, 'app');
+    release([11, 12], { app: '1.0.1' });
+    repo.git('revert', '--no-commit', 'HEAD');
+    repo.commit('revert: release (#50)');
+    change(13, 'app');
+    release([11, 12, 13], { app: '1.0.1' });
+    repo.tag('app@1.0.1');
+
+    expect(await shipped({ app: '1.0.1' })).toEqual({
+      11: direct('app@1.0.1'),
+      12: direct('app@1.0.1'),
+      13: direct('app@1.0.1'),
+    });
+  });
+});
+
+describe('a changeset that gives a package the `none` bump', () => {
+  it('is not credited with that package, even when another changeset released it', async () => {
+    change(11, 'app');
+    repo.write('.changeset/pr-12.md', "---\n'app': none\n'lib': patch\n---\n\nChange lib\n");
+    repo.commit('fix: change lib (#12)');
+    release([11, 12], { app: '1.0.1', lib: '1.0.1' });
+    repo.tag('app@1.0.1');
+    repo.tag('lib@1.0.1');
+
+    expect(await shipped({ app: '1.0.1', lib: '1.0.1' })).toEqual({
+      11: direct('app@1.0.1'),
+      12: direct('lib@1.0.1'),
     });
   });
 });

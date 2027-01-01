@@ -11,6 +11,7 @@ import {
   parentOf,
   readManifest,
   resolveVersionCommits,
+  revertsVersions,
 } from './version-commits.js';
 
 interface CollectOptions {
@@ -133,14 +134,15 @@ async function commitThatAddedFile(cwd: string, ref: string, file: string): Prom
     '--diff-filter=AC',
     '--max-count=1',
     '--format=%H',
+    '--name-only',
     ref,
     '--',
     file,
   ];
-  let sha = await gitOrNull(args, cwd);
+  let [sha, added] = await gitLines(args, cwd);
   // The oldest commit of a shallow clone seems to add every file, so look again once it has a parent.
   // oxlint-disable-next-line no-await-in-loop
-  while (sha !== null && sha !== '' && (await isShallowBoundary(cwd, sha))) {
+  while (sha !== undefined && (await isShallowBoundary(cwd, sha))) {
     // oxlint-disable-next-line no-await-in-loop
     if ((await parentOf(cwd, sha)) === null) {
       warning(
@@ -149,15 +151,36 @@ async function commitThatAddedFile(cwd: string, ref: string, file: string): Prom
       return null;
     }
     // oxlint-disable-next-line no-await-in-loop
-    sha = await gitOrNull(args, cwd);
+    [sha, added] = await gitLines(args, cwd);
   }
-  return sha === '' ? null : sha;
+  if (sha === undefined || added === undefined || !(await revertsVersions(cwd, sha))) {
+    return sha ?? null;
+  }
+
+  // Reverting a version commit put the changeset back, so find who wrote it before that consumed it.
+  const [consumer] = await gitLines(
+    [
+      'log',
+      '--no-renames',
+      '--diff-filter=D',
+      '--max-count=1',
+      '--format=%H',
+      `${sha}~1`,
+      '--',
+      added,
+    ],
+    cwd,
+  );
+  return consumer === undefined ? sha : commitThatAddedFile(cwd, `${consumer}~1`, added);
 }
 
 /** The packages a changeset names. One that cannot be read must not cost the others their comments. */
 function changesetPackages(file: string, contents: string): Array<string> {
   try {
-    return parseChangesetFile(contents).releases.map((release) => release.name);
+    // `none` keeps a package out of the release, whatever else bumps it.
+    return parseChangesetFile(contents)
+      .releases.filter((release) => release.type !== 'none')
+      .map((release) => release.name);
   } catch (error: unknown) {
     warning(`${file}: skipped, ${errorMessage(error)}`);
     return [];
@@ -327,8 +350,11 @@ async function collectDependents(pass: Pass, released: Released): Promise<void> 
       ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`],
       options.cwd,
     );
+    // Changesets names a revert that put changesets back, which is not the change that caused the bump.
     // oxlint-disable-next-line no-await-in-loop
-    const pr = await options.commitToPullRequest(full ?? sha);
+    const reverts = full !== null && (await revertsVersions(options.cwd, full));
+    // oxlint-disable-next-line no-await-in-loop
+    const pr = reverts ? null : await options.commitToPullRequest(full ?? sha);
     if (pr !== null) {
       // oxlint-disable-next-line no-await-in-loop
       const ref = await refForChangelog(pass, path);
