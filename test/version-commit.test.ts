@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { shippedFrom } from './fixtures/collect.js';
 import type { Repo } from './fixtures/git.js';
-import { checkout, shallowClone, singlePackageBase } from './fixtures/repos.js';
+import { checkout, consume, shallowClone, singlePackageBase } from './fixtures/repos.js';
 
 /**
  * A repository shaped like one that ships a built artifact: the version commit consumes the
@@ -24,13 +24,6 @@ const shipped = async (version = '1.0.1'): Promise<Record<string, Array<string>>
 const shippedBy = async (version: string): Promise<Array<number>> =>
   Object.keys(await shipped(version)).map(Number);
 
-const consume = (file: string): void => {
-  repo.git('rm', '--quiet', file);
-  repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.2' }));
-  repo.commit('chore: release');
-  repo.tag('v1.0.2');
-};
-
 beforeEach(() => {
   repo = checkout(singlePackageBase());
 });
@@ -44,7 +37,7 @@ describe('a tag that names the version commit', () => {
 });
 
 describe('a shallow clone', () => {
-  it('deepens before deciding the release commit has no parent', async () => {
+  it('is completed before its history is read', async () => {
     repo.tag('v1.0.1');
     repo = shallowClone(repo, 1);
 
@@ -58,7 +51,7 @@ describe('a changeset added in the first commit of the repository', () => {
     repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.1' }));
     repo.write('.changeset/first.md', "---\n'fixture': patch\n---\n\nFirst\n");
     repo.commit('feat: first (#1)');
-    consume('.changeset/first.md');
+    consume(repo, '.changeset/first.md');
 
     expect(await shippedBy('1.0.2')).toEqual([1]);
   });
@@ -85,7 +78,7 @@ describe('a changeset file', () => {
   it('is read when its name is not ASCII', async () => {
     repo.write('.changeset/añadir-opción.md', "---\n'fixture': patch\n---\n\nAdd\n");
     repo.commit('feat: add (#7)');
-    consume('.changeset/añadir-opción.md');
+    consume(repo, '.changeset/añadir-opción.md');
     expect(await shippedBy('1.0.2')).toEqual([7]);
   });
 
@@ -94,7 +87,7 @@ describe('a changeset file', () => {
     repo.commit('feat: add (#7)');
     repo.git('mv', '.changeset/one.md', '.changeset/two.md');
     repo.commit('chore: rename (#8)');
-    consume('.changeset/two.md');
+    consume(repo, '.changeset/two.md');
     expect(await shippedBy('1.0.2')).toEqual([7]);
   });
 });
@@ -105,7 +98,7 @@ it('credits the PR that replaced a changeset with its own, not the one that wrot
   repo.git('rm', '--quiet', '.changeset/brave-cats.md');
   repo.write('.changeset/silly-dogs.md', "---\n'fixture': patch\n---\n\nRewrite the lexer\n");
   repo.commit('fix: lexer (#8)');
-  consume('.changeset/silly-dogs.md');
+  consume(repo, '.changeset/silly-dogs.md');
   expect(await shippedBy('1.0.2')).toEqual([8]);
 });
 
@@ -122,26 +115,25 @@ describe('a version superseded before it was published', () => {
   });
 });
 
-describe('a shallow clone that ends after the commit that added the changeset', () => {
+describe('a shallow clone that cannot be completed', () => {
   beforeEach(() => {
     repo.write('.changeset/old-one.md', "---\n'fixture': patch\n---\n\nOld\n");
     repo.commit('fix: old (#7)');
-    // More than one deepening of 50 commits away.
-    for (let index = 0; index < 60; index += 1) {
-      repo.git('commit', '--quiet', '--allow-empty', '--message', 'chore: unrelated (#8)');
-    }
-    consume('.changeset/old-one.md');
-    repo = shallowClone(repo, 1);
+    repo.write('filler.txt', 'filler\n');
+    repo.commit('chore: unrelated (#8)');
+    consume(repo, '.changeset/old-one.md');
   });
 
-  it('deepens until it finds that commit, not the one the clone ends at', async () => {
-    expect(await shippedBy('1.0.2')).toEqual([7]);
-  });
-
-  it('credits nobody when it cannot deepen that far', async () => {
-    repo.git('fetch', '--quiet', '--deepen=50');
+  it('credits nobody for a changeset added before it ends, not the commit it ends at', async () => {
+    repo = shallowClone(repo, 2);
     repo.git('remote', 'remove', 'origin');
     expect(await shippedBy('1.0.2')).toEqual([]);
+  });
+
+  it('fails when it ends at the release commit', async () => {
+    repo = shallowClone(repo, 1);
+    repo.git('remote', 'remove', 'origin');
+    await expect(shippedBy('1.0.2')).rejects.toThrow('is unreachable. Use fetch-depth: 0.');
   });
 });
 
@@ -149,16 +141,6 @@ describe('a tag that names a commit built on top of the version commit', () => {
   it('walks back to the version commit', async () => {
     repo.write('dist/index.js', 'console.log("built");\n');
     repo.commit('v1.0.1');
-    repo.tag('v1.0.1');
-
-    expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
-  });
-
-  it('walks back past several commits to the version commit', async () => {
-    for (let index = 0; index < 8; index += 1) {
-      repo.write(`filler-${String(index)}.txt`, 'filler\n');
-      repo.commit(`chore: filler ${String(index)}`);
-    }
     repo.tag('v1.0.1');
 
     expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
@@ -172,6 +154,16 @@ describe('a tag that names a commit built on top of the version commit', () => {
     repo.tag('v1.0.1');
 
     expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
+  });
+
+  it('credits what the tagged commit consumed when no commit bumped the package', async () => {
+    repo.write('.changeset/unbumped.md', "---\n'fixture': patch\n---\n\nUnbumped\n");
+    repo.commit('fix: unbumped (#7)');
+    repo.git('rm', '--quiet', '.changeset/unbumped.md');
+    repo.commit('chore: release');
+    repo.tag('v2.0.0');
+
+    expect(await shippedBy('2.0.0')).toEqual([7]);
   });
 
   it('leaves out a version commit that bumped nothing to the published version', async () => {

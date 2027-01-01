@@ -31,7 +31,7 @@ function mergeEntry(
 }
 
 /** The two shapes a release tag takes: workspaces tag `<name>@<version>`, single packages `v<version>`. */
-function tagCandidates({ name, version }: PublishedPackage): Array<string> {
+function tagCandidates({ name, version }: PublishedPackage): [string, string] {
   return [`${name}@${version}`, `v${version}`];
 }
 

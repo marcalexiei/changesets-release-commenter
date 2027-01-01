@@ -101,10 +101,7 @@ function renderList(options: RenderOptions, refs: ReadonlyArray<string>): string
     .join('\n');
 }
 
-/**
- * Direct and dependent packages are listed separately: the direct ones are what the change *is*,
- * the dependents are how it reaches people. Merging them would overstate what changed in each.
- */
+/** Dependents are listed apart, since merging them would overstate what changed in each. */
 function renderBody(options: RenderOptions, lead: string, entry: ReleaseEntry): string {
   const dependents = [...entry.dependents];
   const sections = [`${lead}\n\n${renderList(options, leadingRefs(entry))}`];

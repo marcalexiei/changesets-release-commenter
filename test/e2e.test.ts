@@ -6,6 +6,7 @@ import type { CommentApi } from '../src/comment.js';
 import type { Released } from '../src/types.js';
 import { serializeReleased } from '../src/util.js';
 
+import { shippedFrom } from './fixtures/collect.js';
 import { pullRequestFromSubject } from './fixtures/git.js';
 import type { Repo } from './fixtures/git.js';
 import { checkout, workspaceBase } from './fixtures/repos.js';
@@ -112,38 +113,15 @@ describe('a release, from the repository to the comments it posts', () => {
     expect([...api.posted.keys()].toSorted((one, two) => one - two)).toEqual([5, 6, 99]);
   });
 
-  it('looks up each commit once, though a changeset commit also bumps its dependents', async () => {
-    const looked: Array<string> = [];
-    const lookup = pullRequestFromSubject(repo);
-    await collect({
-      cwd: repo.cwd,
-      published: PUBLISHED,
-      tags,
-      includeDependents: true,
-      commitToPullRequest: async (sha) => {
-        looked.push(sha);
-        return lookup(sha);
-      },
-    });
-    expect(looked).toHaveLength(2);
-    expect(new Set(looked).size).toBe(2);
-  });
-
   it('credits a PR through its dependents alone when no published package was changed', async () => {
-    const published = [{ name: 'fixture-plugin-a', version: '1.0.1' }];
     const lookup = pullRequestFromSubject(repo);
-    const viaDependents = await collect({
-      cwd: repo.cwd,
-      published,
-      tags: await resolveTags(repo.cwd, published),
-      includeDependents: true,
+    const viaDependents = await shippedFrom(
+      repo,
+      { 'fixture-plugin-a': '1.0.1' },
       // Without PR 6, which changed the published package, nothing is credited directly.
-      commitToPullRequest: async (sha) => {
-        const pr = await lookup(sha);
-        return pr === 6 ? null : pr;
-      },
-    });
-    expect(serializeReleased(viaDependents)).toEqual({
+      { commitToPullRequest: async (sha) => ((await lookup(sha)) === 5 ? 5 : null) },
+    );
+    expect(viaDependents).toEqual({
       5: { direct: [], dependents: ['fixture-plugin-a@1.0.1'] },
     });
   });

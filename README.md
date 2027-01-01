@@ -6,8 +6,8 @@ shipped in, each version linked to its GitHub release.
 
 > 🚀 Fixed by #42, released in:
 >
-> - [`@acme/core@2.4.0`](https://github.com/acme/acme/releases/tag/%40acme%2Fcore%402.4.0)
-> - [`@acme/cli@1.9.2`](https://github.com/acme/acme/releases/tag/%40acme%2Fcli%401.9.2)
+> - [`@acme/core@2.4.0`](https://github.com/acme/acme/releases/tag/%40acme/core%402.4.0)
+> - [`@acme/cli@1.9.2`](https://github.com/acme/acme/releases/tag/%40acme/cli%401.9.2)
 
 ## Why another one
 
@@ -120,13 +120,13 @@ dot notation parses as a subtraction.
    `v<version>` otherwise. Never `HEAD`, which on a `workflow_run` checkout may have moved past the
    release. An earlier version commit that was never published on its own (a changeset was
    pending when it merged) is included too, recognized by a version that has no tag.
-2. Finds the PRs the release shipped from the `.changeset/*.md` files it consumed, read at the
-   release commit's parent. Their front matter names the packages as the author declared them. In
+2. Finds the PRs the release shipped from the `.changeset/*.md` files its version commit consumed,
+   read at that commit's parent. Their front matter names the packages as the author declared them. In
    prerelease mode, each prerelease reports its own changesets, and the stable release reports them
    all again.
 3. With `include-dependents` (default), also attributes packages republished _because_ of the
    change, listed separately. They are the only ones listed when the changed package itself was not
-   published, such as a private one bundled into them. They are the packages the release commit
+   published, such as a private one bundled into them. They are the packages the version commit
    bumped whose `package.json` took the new version of the changed one.
 4. Comments on each PR, then on the issues those PRs close, unioning the packages when several PRs
    close the same one.
@@ -148,7 +148,7 @@ issue waits for the re-run, so that none gets a second comment.
 - A changeset committed straight to the default branch has no PR, so it is skipped.
 - When the first version of a new package is never published, the PRs in it go uncredited: with no
   earlier tag, it cannot be told from a version released before the repository had tags.
-- A shallow clone is deepened automatically, but `fetch-depth: 0` starts deep and is faster.
+- The rest of a shallow clone is fetched automatically, but `fetch-depth: 0` is faster.
 
 Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 

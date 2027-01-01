@@ -4,7 +4,6 @@ import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { shippedFrom } from './fixtures/collect.js';
-import { pullRequestFromSubject } from './fixtures/git.js';
 import type { Repo } from './fixtures/git.js';
 import { checkout, singlePackageBase, workspaceBase } from './fixtures/repos.js';
 
@@ -63,7 +62,7 @@ describe('prerelease mode', () => {
   });
 });
 
-it('credits the dependents a real release bumped, without a changelog', async () => {
+it('credits the dependents a real release bumped', async () => {
   const workspace = checkout(workspaceBase());
   workspace.write(
     '.changeset/config.json',
@@ -76,18 +75,8 @@ it('credits the dependents a real release bumped, without a changelog', async ()
   workspace.tag('fixture-utils@1.2.0');
   workspace.tag('fixture-plugin-a@1.0.2');
 
-  const looked: Array<string> = [];
-  const lookup = pullRequestFromSubject(workspace);
   const versions = { 'fixture-utils': '1.2.0', 'fixture-plugin-a': '1.0.2' };
-  const shippedIn = await shippedFrom(workspace, versions, {
-    commitToPullRequest: async (sha) => {
-      looked.push(sha);
-      return lookup(sha);
-    },
-  });
-
-  expect(shippedIn).toEqual({
+  expect(await shippedFrom(workspace, versions)).toEqual({
     7: { direct: ['fixture-utils@1.2.0'], dependents: ['fixture-plugin-a@1.0.2'] },
   });
-  expect(looked).toHaveLength(1);
 });

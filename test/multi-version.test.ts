@@ -5,7 +5,7 @@ import { resolveVersionCommits } from '../src/version-commits.js';
 
 import { shippedFrom } from './fixtures/collect.js';
 import type { Repo } from './fixtures/git.js';
-import { checkout, SERVER, shallowClone, workspaceBase } from './fixtures/repos.js';
+import { checkout, shallowClone, workspaceBase } from './fixtures/repos.js';
 
 /**
  * The workspace's version commit is left unpublished because another changeset landed first, as
@@ -35,10 +35,6 @@ beforeEach(() => {
       dependencies: { 'fixture-utils': '1.1.0' },
     }),
   );
-  repo.write(
-    'packages/plugin-a/CHANGELOG.md',
-    `# fixture-plugin-a\n\n## 1.0.2\n\n### Patch Changes\n\n- [#7](${SERVER}/pull/7) - Tidy up\n`,
-  );
   repo.commit('chore: release');
   repo.tag('fixture-utils@1.1.0');
   repo.tag('fixture-plugin-a@1.0.2');
@@ -46,13 +42,13 @@ beforeEach(() => {
 
 const versions = { 'fixture-utils': '1.1.0', 'fixture-plugin-a': '1.0.2' };
 
-describe('a publish that ships two version commits', () => {
-  const expected = {
-    5: { direct: ['fixture-utils@1.1.0'], dependents: ['fixture-plugin-a@1.0.2'] },
-    6: { direct: ['fixture-plugin-a@1.0.2'], dependents: [] },
-    7: { direct: ['fixture-plugin-a@1.0.2'], dependents: [] },
-  };
+const expected = {
+  5: { direct: ['fixture-utils@1.1.0'], dependents: ['fixture-plugin-a@1.0.2'] },
+  6: { direct: ['fixture-plugin-a@1.0.2'], dependents: [] },
+  7: { direct: ['fixture-plugin-a@1.0.2'], dependents: [] },
+};
 
+describe('a publish that ships two version commits', () => {
   it('attributes the earlier one too', async () => {
     expect(await shippedFrom(repo, versions)).toEqual(expected);
   });
@@ -67,16 +63,11 @@ describe('a publish that ships two version commits', () => {
 describe('a shallow clone that ends between the two version commits', () => {
   const published = Object.entries(versions).map(([name, version]) => ({ name, version }));
 
-  it('deepens to reach the earlier one', async () => {
-    const shallow = shallowClone(repo, 2);
-    const head = shallow.git('rev-parse', 'HEAD').trim();
-    const earlier = repo.git('rev-parse', 'HEAD~2').trim();
-
-    const commits = await resolveVersionCommits(shallow.cwd, head, published);
-    expect(commits.map(({ sha }) => sha)).toEqual([head, earlier]);
+  it('is completed to reach the earlier one', async () => {
+    expect(await shippedFrom(shallowClone(repo, 2), versions)).toEqual(expected);
   });
 
-  it('warns when it cannot deepen', async () => {
+  it('warns when it cannot be completed', async () => {
     const shallow = shallowClone(repo, 2);
     shallow.git('remote', 'remove', 'origin');
     const head = shallow.git('rev-parse', 'HEAD').trim();

@@ -2,10 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-/**
- * A fixed identity and no signing, so a fixture's commits do not depend on the machine building
- * them: a global `commit.gpgsign` would otherwise prompt a signing agent for every commit.
- */
+/** Unsigned, since a global `commit.gpgsign` would prompt an agent for every commit. */
 const IDENTITY = {
   GIT_AUTHOR_NAME: 'Test',
   GIT_AUTHOR_EMAIL: 'test@example.com',
@@ -22,7 +19,7 @@ interface Repo {
   cwd: string;
   git: (...args: Array<string>) => string;
   write: (file: string, contents: string | Buffer) => void;
-  commit: (message: string) => string;
+  commit: (message: string) => void;
   tag: (name: string) => void;
 }
 
@@ -36,11 +33,9 @@ function openRepo(cwd: string): Repo {
     writeFileSync(target, contents);
   };
 
-  /** Returns the new sha, which fixtures need to write `Updated dependencies` links. */
-  const commit = (message: string): string => {
+  const commit = (message: string): void => {
     git('add', '--all');
     git('commit', '--quiet', '--message', message);
-    return git('rev-parse', 'HEAD').trim();
   };
 
   const tag = (name: string): void => {

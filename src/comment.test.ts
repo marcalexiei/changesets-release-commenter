@@ -127,21 +127,6 @@ describe('the footer', () => {
         '<!-- changesets-release-commenter:pkg@1.0.0 -->',
     );
   });
-
-  it('is absent when turned off', () => {
-    const body = renderBody({ ...base, footer: false }, '🚀 Released in:', {
-      direct: new Set(['pkg@1.0.0']),
-      dependents: new Set(),
-    });
-    expect(body).not.toContain(FOOTER);
-  });
-
-  it('leaves the marker unchanged, so a comment posted before it is still deduplicated', () => {
-    const entry = { direct: new Set(['pkg@1.0.0']), dependents: new Set<string>() };
-    const marker = markerFor('changesets-release-commenter', ['pkg@1.0.0']);
-    expect(renderBody({ ...base, footer: true }, 'x', entry)).toContain(marker);
-    expect(renderBody({ ...base, footer: false }, 'x', entry)).toContain(marker);
-  });
 });
 
 describe('a thread that fails', () => {

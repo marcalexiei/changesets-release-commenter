@@ -107,6 +107,19 @@ describe('a `v<version>` tag from before the repository was a workspace', () => 
   });
 });
 
+describe('a repository that moved from `<name>@<version>` tags to `v<version>`', () => {
+  it('does not credit the previous release again', async () => {
+    change(11, 'app');
+    release([11], { app: '1.0.1' });
+    repo.tag('v1.0.1');
+    change(12, 'app');
+    release([12], { app: '1.0.2' });
+    repo.tag('v1.0.2');
+
+    expect(await shipped({ app: '1.0.2' })).toEqual({ 12: direct('app@1.0.2') });
+  });
+});
+
 describe('a version commit that was reverted before it was published', () => {
   it('credits the PRs that wrote the changesets, not the revert that put them back', async () => {
     change(11, 'app');
@@ -142,38 +155,38 @@ describe('a changeset that gives a package the `none` bump', () => {
   });
 });
 
-/** Releases app and lib together, with the range app ends up with. */
-const releaseBoth = (range: string): void => {
+/** Releases app and lib together, where app's range of lib goes from `before` to `after`. */
+const releaseBoth = (before: string, after: string): void => {
+  const setApp = (version: string, lib: string): void => {
+    repo.write(
+      'packages/app/package.json',
+      JSON.stringify({ name: 'app', version, dependencies: { lib } }),
+    );
+  };
+  setApp('1.0.0', before);
+  repo.commit('chore: depend on lib');
   change(11, 'app');
   change(12, 'lib');
-  repo.write(
-    'packages/app/package.json',
-    JSON.stringify({ name: 'app', version: '1.0.1', dependencies: { lib: range } }),
-  );
+  setApp('1.0.1', after);
   release([11, 12], { lib: '1.0.1' });
   repo.tag('app@1.0.1');
   repo.tag('lib@1.0.1');
 };
 
 describe('a package released next to one it depends on', () => {
-  beforeEach(() => {
-    repo.write(
-      'packages/app/package.json',
-      JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { lib: '^1.0.0' } }),
-    );
-    repo.commit('chore: depend on lib');
-  });
-
-  it('is its dependent when it took the new version', async () => {
-    releaseBoth('^1.0.1');
+  it.each([
+    ['^1.0.0', '^1.0.1'],
+    ['workspace:^', 'workspace:^'],
+  ])('is its dependent when its range went from %s to %s', async (before, after) => {
+    releaseBoth(before, after);
     expect(await shipped({ app: '1.0.1', lib: '1.0.1' })).toEqual({
       11: direct('app@1.0.1'),
       12: { direct: ['lib@1.0.1'], dependents: ['app@1.0.1'] },
     });
   });
 
-  it('is not when it kept its range', async () => {
-    releaseBoth('^1.0.0');
+  it.each(['^1.0.0', 'workspace:^1.0.0'])('is not when it kept %s', async (range) => {
+    releaseBoth(range, range);
     expect(await shipped({ app: '1.0.1', lib: '1.0.1' })).toEqual({
       11: direct('app@1.0.1'),
       12: direct('lib@1.0.1'),

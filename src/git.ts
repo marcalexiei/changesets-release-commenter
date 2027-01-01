@@ -1,5 +1,4 @@
 import { getExecOutput } from '@actions/exec';
-import { deepenCloneBy, isRepoShallow } from '@changesets/git';
 
 /** Run git and return trimmed stdout, throwing on a non-zero exit. */
 async function git(args: ReadonlyArray<string>, cwd: string): Promise<string> {
@@ -64,37 +63,4 @@ async function gitOrNull(args: ReadonlyArray<string>, cwd: string): Promise<stri
   }
 }
 
-/** Whether git exited zero — for probes like `cat-file -e` that print nothing on success. */
-async function gitSucceeds(args: ReadonlyArray<string>, cwd: string): Promise<boolean> {
-  try {
-    await git(args, cwd);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Makes `sha`'s parent available, deepening a shallow clone that ends at `sha` and so shows it as
- * a root. `cut` when it still ends there.
- */
-async function reachParent(cwd: string, sha: string): Promise<'reached' | 'root' | 'cut'> {
-  const hasParent = async (): Promise<boolean> => gitSucceeds(['cat-file', '-e', `${sha}~1`], cwd);
-  if (await hasParent()) {
-    return 'reached';
-  }
-  if (!(await isRepoShallow({ cwd }))) {
-    return 'root';
-  }
-  try {
-    await deepenCloneBy({ by: 50, cwd });
-  } catch {
-    return 'cut';
-  }
-  if (await hasParent()) {
-    return 'reached';
-  }
-  return (await isRepoShallow({ cwd })) ? 'cut' : 'root';
-}
-
-export { gitFiles, gitLines, gitOrNull, reachParent };
+export { gitFiles, gitLines, gitOrNull };

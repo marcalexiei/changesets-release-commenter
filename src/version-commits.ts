@@ -1,7 +1,7 @@
 import { info, warning } from '@actions/core';
-import { getAllTags } from '@changesets/git';
+import { getAllTags, isRepoShallow } from '@changesets/git';
 
-import { gitFiles, gitLines, reachParent } from './git.js';
+import { gitFiles, gitLines } from './git.js';
 import type { PublishedPackage } from './types.js';
 import { tagCandidates } from './util.js';
 
@@ -11,9 +11,9 @@ const VERSION_SEARCH_DEPTH = 300;
 const CHANGESET_FILES = ['.changeset/*.md', ':!*/README.md'];
 
 /** A JSON file's top-level fields, none when it is missing or unparseable. */
-function readJson(raw: string | null): Record<string, unknown> {
+function readJson(raw = '{}'): Record<string, unknown> {
   try {
-    const parsed: unknown = JSON.parse(raw ?? '{}');
+    const parsed: unknown = JSON.parse(raw);
     return typeof parsed === 'object' && parsed !== null ? { ...parsed } : {};
   } catch {
     return {};
@@ -40,15 +40,6 @@ async function consumedChangesets(cwd: string, sha: string): Promise<Array<strin
   );
 }
 
-/** The `name` and `version` fields of a package.json. */
-function readManifest(raw: string | null): { name?: string; version?: string } {
-  const { name, version } = readJson(raw);
-  return {
-    name: typeof name === 'string' ? name : undefined,
-    version: typeof version === 'string' ? version : undefined,
-  };
-}
-
 interface Bump {
   /** Undefined when the commit created the package. */
   from: string | undefined;
@@ -57,9 +48,11 @@ interface Bump {
   updated: ReadonlySet<string>;
 }
 
+type Json = ReturnType<typeof readJson>;
+
 /** dependency -> range, leaving out the development ones, which publishing does not pass on. */
-function dependencyRanges(raw: string | null): Map<string, unknown> {
-  const { dependencies, peerDependencies, optionalDependencies } = readJson(raw);
+function dependencyRanges(manifest: Json): Map<string, unknown> {
+  const { dependencies, peerDependencies, optionalDependencies } = manifest;
   return new Map(
     [dependencies, peerDependencies, optionalDependencies].flatMap((ranges) =>
       Object.entries(ranges ?? {}),
@@ -67,11 +60,11 @@ function dependencyRanges(raw: string | null): Map<string, unknown> {
   );
 }
 
-/** The dependencies whose range changed, or is a `workspace:` one, filled in when publishing. */
-function updatedDependencies(before: string | null, after: string | null): ReadonlySet<string> {
+/** The dependencies whose range changed, or is a bare `workspace:` one, filled in when publishing. */
+function updatedDependencies(before: Json, after: Json): ReadonlySet<string> {
   const old = dependencyRanges(before);
   const updated = [...dependencyRanges(after)].filter(
-    ([name, range]) => range !== old.get(name) || String(range).startsWith('workspace:'),
+    ([name, range]) => range !== old.get(name) || /^workspace:[*^~]$/u.test(String(range)),
   );
   return new Set(updated.map(([name]) => name));
 }
@@ -88,11 +81,11 @@ async function versionBumps(cwd: string, sha: string): Promise<Map<string, Bump>
   );
   const bumps = new Map<string, Bump>();
   for (const file of files) {
-    const before = manifests.get(`${sha}~1:${file}`) ?? null;
-    const after = manifests.get(`${sha}:${file}`) ?? null;
-    const { version: from } = readManifest(before);
-    const { name, version: to } = readManifest(after);
-    if (name !== undefined && to !== undefined && to !== from) {
+    const before = readJson(manifests.get(`${sha}~1:${file}`));
+    const after = readJson(manifests.get(`${sha}:${file}`));
+    const { name, version: to } = after;
+    const from = typeof before.version === 'string' ? before.version : undefined;
+    if (typeof name === 'string' && typeof to === 'string' && to !== from) {
       bumps.set(name, { from, to, updated: updatedDependencies(before, after) });
     }
   }
@@ -111,21 +104,8 @@ function isLower(version: string, than: string): boolean {
 
 /** Whether a commit put a package back to a lower version, as reverting a version commit does. */
 async function revertsVersions(cwd: string, sha: string): Promise<boolean> {
-  if ((await reachParent(cwd, sha)) !== 'reached') {
-    return false;
-  }
   const bumps = await versionBumps(cwd, sha);
   return [...bumps.values()].some(({ from, to }) => from !== undefined && isLower(to, from));
-}
-
-/** Which versions have a release tag, and so were shipped by an earlier publish. */
-function releasedVersions(tags: ReadonlySet<string>): (pkg: PublishedPackage) => boolean {
-  const ownTags = new Set([...tags].map((tag) => tag.slice(0, Math.max(tag.lastIndexOf('@'), 0))));
-  return (pkg) => {
-    const [own = '', bare = ''] = tagCandidates(pkg);
-    // A package tagged by name does not use `v<version>`, which then released something else.
-    return tags.has(own) || (!ownTags.has(pkg.name) && tags.has(bare));
-  };
 }
 
 interface VersionCommit {
@@ -137,6 +117,8 @@ interface VersionCommit {
 /** A published package, followed down its versions until one an earlier publish shipped. */
 interface Trail {
   name: string;
+  /** What its release tags put before the version. */
+  tagPrefix: string;
   /** The version whose commit to find next, undefined at the end. */
   next: string | undefined;
   /** Newest first. Without `reachedTag`, only the first is known to ship now. */
@@ -144,18 +126,15 @@ interface Trail {
   reachedTag: boolean;
 }
 
-/** `sha`'s history as far as the clone goes, read at once rather than with a process per commit. */
-async function readHistory(
-  cwd: string,
-  sha: string,
-): Promise<{ commits: Array<string>; consuming: Set<string> }> {
+/** The commits near `sha` that consumed changesets, newest first, read with two processes in all. */
+async function consumingCommits(cwd: string, sha: string): Promise<Array<string>> {
   const log = ['log', '--topo-order', '--full-history', '--no-merges', '--format=%H'];
-  const [commits, consuming] = await Promise.all([
-    // One more than is searched, so the list ends early only where the history does.
-    gitLines([...log, `--max-count=${String(VERSION_SEARCH_DEPTH + 1)}`, sha], cwd),
+  const [near, consuming] = await Promise.all([
+    gitLines([...log, `--max-count=${String(VERSION_SEARCH_DEPTH)}`, sha], cwd),
     gitLines([...log, '--no-renames', '--diff-filter=D', sha, '--', ...CHANGESET_FILES], cwd),
   ]);
-  return { commits, consuming: new Set(consuming) };
+  const within = new Set(near);
+  return consuming.filter((commit) => within.has(commit));
 }
 
 /**
@@ -167,49 +146,40 @@ async function resolveVersionCommits(
   releaseSha: string,
   published: ReadonlyArray<PublishedPackage>,
 ): Promise<Array<VersionCommit>> {
-  const isReleased = releasedVersions(await getAllTags(cwd));
-  const trails = published.map(({ name, version }): Trail => ({
-    name,
-    next: version,
-    commits: [],
-    reachedTag: false,
-  }));
-  let { commits, consuming } = await readHistory(cwd, releaseSha);
-  for (
-    let depth = 0;
-    depth < VERSION_SEARCH_DEPTH && trails.some((trail) => trail.next !== undefined);
-    depth += 1
-  ) {
-    const sha = commits[depth] ?? releaseSha;
-    if (depth === commits.length - 1) {
-      // oxlint-disable-next-line no-await-in-loop
-      const end = await reachParent(cwd, sha);
-      if (end !== 'reached') {
-        const unexplained = trails.filter((trail) => trail.commits.length === 0);
-        if (end === 'cut' && unexplained.length > 0) {
-          warning(
-            `The shallow history ends at ${sha} before ${unexplained.map(({ name }) => name).join(', ')} reached ` +
-              'its version commit, so PRs from an earlier one may go uncredited. Use fetch-depth: 0.',
-          );
-        }
-        break;
-      }
-      // oxlint-disable-next-line no-await-in-loop
-      ({ commits, consuming } = await readHistory(cwd, releaseSha));
+  const tags = await getAllTags(cwd);
+  const trails = published.map((pkg): Trail => {
+    const tag = tagCandidates(pkg).find((candidate) => tags.has(candidate));
+    return {
+      name: pkg.name,
+      tagPrefix: tag?.slice(0, -pkg.version.length) ?? `${pkg.name}@`,
+      next: pkg.version,
+      commits: [],
+      reachedTag: false,
+    };
+  });
+  const commits = await consumingCommits(cwd, releaseSha);
+  for (const sha of commits) {
+    if (trails.every(({ next }) => next === undefined)) {
+      break;
     }
-    if (consuming.has(sha)) {
-      // oxlint-disable-next-line no-await-in-loop
-      const bumps = await versionBumps(cwd, sha);
-      for (const trail of trails) {
-        const bump = bumps.get(trail.name);
-        if (bump !== undefined && bump.to === trail.next) {
-          trail.commits.push(sha);
-          trail.reachedTag =
-            bump.from !== undefined && isReleased({ name: trail.name, version: bump.from });
-          trail.next = trail.reachedTag ? undefined : bump.from;
-        }
+    // oxlint-disable-next-line no-await-in-loop
+    const bumps = await versionBumps(cwd, sha);
+    for (const trail of trails) {
+      const bump = bumps.get(trail.name);
+      if (bump !== undefined && bump.to === trail.next) {
+        trail.commits.push(sha);
+        trail.reachedTag = bump.from !== undefined && tags.has(`${trail.tagPrefix}${bump.from}`);
+        trail.next = trail.reachedTag ? undefined : bump.from;
       }
     }
+  }
+
+  const unexplained = trails.filter((trail) => trail.commits.length === 0).map(({ name }) => name);
+  if (unexplained.length > 0 && (await isRepoShallow({ cwd }))) {
+    warning(
+      `The shallow history ends before ${unexplained.join(', ')} reached its version commit, ` +
+        'so PRs from an earlier one may go uncredited. Use fetch-depth: 0.',
+    );
   }
 
   const shipped = new Set(
@@ -233,3 +203,4 @@ async function resolveVersionCommits(
 }
 
 export { consumedChangesets, isLower, resolveVersionCommits, revertsVersions, versionBumps };
+export type { VersionCommit };
