@@ -34,6 +34,20 @@ const shipped = async (version = '1.0.1'): Promise<Record<string, Array<string>>
   return Object.fromEntries([...released].map(([pr, entry]) => [pr, [...entry.direct].toSorted()]));
 };
 
+/** The PRs credited, when each commit maps to the one its subject names. */
+const shippedBy = async (version: string): Promise<Array<number>> => {
+  const published = [{ name: 'fixture', version }];
+  const released = await collect({
+    cwd: repo.cwd,
+    published,
+    tags: await resolveTags(repo.cwd, published),
+    resolveVia: 'changesets',
+    includeDependents: false,
+    commitToPullRequest: pullRequestFromSubject(repo),
+  });
+  return [...released.keys()];
+};
+
 beforeEach(() => {
   repo = checkout(singlePackageBase());
 });
@@ -55,21 +69,37 @@ describe('a shallow clone', () => {
   });
 });
 
+/** 1.0.2 was not published because the changeset 1.0.3 consumed was already pending. */
+const supersede = (): void => {
+  repo.write('.changeset/first.md', "---\n'fixture': patch\n---\n\nFirst\n");
+  repo.commit('fix: first (#7)');
+  repo.write('.changeset/second.md', "---\n'fixture': patch\n---\n\nSecond\n");
+  repo.commit('fix: second (#8)');
+  for (const [id, version] of [
+    ['first', '1.0.2'],
+    ['second', '1.0.3'],
+  ] as const) {
+    rmSync(path.join(repo.cwd, `.changeset/${id}.md`));
+    repo.write('package.json', JSON.stringify({ name: 'fixture', version }));
+    repo.commit('chore: release');
+  }
+  repo.tag('v1.0.3');
+};
+
+describe('a version superseded before it was published', () => {
+  it('credits its PRs with the version that shipped them', async () => {
+    repo.tag('v1.0.1');
+    supersede();
+    expect(await shippedBy('1.0.3')).toEqual([8, 7]);
+  });
+
+  it('leaves out untagged versions when no earlier one has a tag either', async () => {
+    supersede();
+    expect(await shippedBy('1.0.3')).toEqual([8]);
+  });
+});
+
 describe('a shallow clone that ends after the commit that added the changeset', () => {
-  const published = [{ name: 'fixture', version: '1.0.2' }];
-
-  const shippedBy = async (): Promise<Array<number>> => {
-    const released = await collect({
-      cwd: repo.cwd,
-      published,
-      tags: await resolveTags(repo.cwd, published),
-      resolveVia: 'changesets',
-      includeDependents: false,
-      commitToPullRequest: pullRequestFromSubject(repo),
-    });
-    return [...released.keys()];
-  };
-
   beforeEach(() => {
     repo.write('.changeset/old-one.md', "---\n'fixture': patch\n---\n\nOld\n");
     repo.commit('fix: old (#7)');
@@ -85,13 +115,13 @@ describe('a shallow clone that ends after the commit that added the changeset', 
   });
 
   it('deepens until it finds that commit, not the one the clone ends at', async () => {
-    expect(await shippedBy()).toEqual([7]);
+    expect(await shippedBy('1.0.2')).toEqual([7]);
   });
 
   it('credits nobody when it cannot deepen that far', async () => {
     repo.git('fetch', '--quiet', '--deepen=50');
     repo.git('remote', 'remove', 'origin');
-    await expect(shippedBy()).resolves.toEqual([]);
+    expect(await shippedBy('1.0.2')).toEqual([]);
   });
 });
 

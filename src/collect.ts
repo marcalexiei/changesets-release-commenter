@@ -4,7 +4,7 @@ import { parseChangesetFile } from '@changesets/parse';
 
 import { git, gitLines, gitOrNull, gitSucceeds } from './git.js';
 import type { PublishedPackage, ReleaseEntry, Released, ResolveVia } from './types.js';
-import { errorMessage } from './util.js';
+import { errorMessage, tagCandidates } from './util.js';
 import {
   deletedChangesets,
   isShallowBoundary,
@@ -39,11 +39,6 @@ interface Pass {
 interface ChangelogEntry {
   path: string;
   pr: number;
-}
-
-/** The two shapes a release tag takes: workspaces tag `<name>@<version>`, single packages `v<version>`. */
-function tagCandidates({ name, version }: PublishedPackage): Array<string> {
-  return [`${name}@${version}`, `v${version}`];
 }
 
 /**
