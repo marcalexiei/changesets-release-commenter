@@ -62,6 +62,7 @@ describe.runIf(reachable)('collect against the playground', () => {
     for (const resolveVia of ['changesets', 'changelog'] as const) {
       it(`resolves ${name} via ${resolveVia}`, async () => {
         const released = await collect({
+          repo: REPO,
           cwd,
           published,
           tags: await resolveTags(cwd, published),

@@ -27,6 +27,7 @@ it('credits the dependents a real changelog-git release bumped', async () => {
     { name: 'fixture-plugin-a', version: '1.0.2' },
   ];
   const released = await collect({
+    repo: 'o/r',
     cwd: repo.cwd,
     published,
     tags: await resolveTags(repo.cwd, published),

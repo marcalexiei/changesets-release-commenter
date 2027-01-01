@@ -75,6 +75,7 @@ describe('a release, from the repository to the comments it posts', () => {
     repo = checkout(workspaceBase());
     tags = await resolveTags(repo.cwd, PUBLISHED);
     released = await collect({
+      repo: 'o/r',
       cwd: repo.cwd,
       published: PUBLISHED,
       tags,
@@ -122,6 +123,7 @@ describe('a release, from the repository to the comments it posts', () => {
     const looked: Array<string> = [];
     const lookup = pullRequestFromSubject(repo);
     await collect({
+      repo: 'o/r',
       cwd: repo.cwd,
       published: PUBLISHED,
       tags,
@@ -138,6 +140,7 @@ describe('a release, from the repository to the comments it posts', () => {
 
   it('resolves the same packages through either route', async () => {
     const viaChangelog = await collect({
+      repo: 'o/r',
       cwd: repo.cwd,
       published: PUBLISHED,
       tags,
@@ -152,6 +155,7 @@ describe('a release, from the repository to the comments it posts', () => {
     const published = [{ name: 'fixture-plugin-a', version: '1.0.1' }];
     const lookup = pullRequestFromSubject(repo);
     const viaDependents = await collect({
+      repo: 'o/r',
       cwd: repo.cwd,
       published,
       tags: await resolveTags(repo.cwd, published),

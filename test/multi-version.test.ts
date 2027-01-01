@@ -30,6 +30,7 @@ const shipped = async (
   resolveVia: ResolveVia,
 ): Promise<ReturnType<typeof serializeReleased>> => {
   const released = await collect({
+    repo: 'o/r',
     cwd: repo.cwd,
     published,
     tags: await resolveTags(repo.cwd, published),

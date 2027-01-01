@@ -24,6 +24,7 @@ const commitToPullRequest = async (): Promise<number | null> => Promise.resolve(
 const shipped = async (version = '1.0.1'): Promise<Record<string, Array<string>>> => {
   const published = [{ name: 'fixture', version }];
   const released = await collect({
+    repo: 'o/r',
     cwd: repo.cwd,
     published,
     tags: await resolveTags(repo.cwd, published),
@@ -38,6 +39,7 @@ const shipped = async (version = '1.0.1'): Promise<Record<string, Array<string>>
 const shippedBy = async (version: string): Promise<Array<number>> => {
   const published = [{ name: 'fixture', version }];
   const released = await collect({
+    repo: 'o/r',
     cwd: repo.cwd,
     published,
     tags: await resolveTags(repo.cwd, published),
@@ -85,6 +87,31 @@ const supersede = (): void => {
   }
   repo.tag('v1.0.3');
 };
+
+const consume = (file: string): void => {
+  rmSync(path.join(repo.cwd, file));
+  repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.2' }));
+  repo.commit('chore: release');
+  repo.tag('v1.0.2');
+};
+
+describe('a changeset file', () => {
+  it('is read when its name is not ASCII', async () => {
+    repo.write('.changeset/añadir-opción.md', "---\n'fixture': patch\n---\n\nAdd\n");
+    repo.commit('feat: add (#7)');
+    consume('.changeset/añadir-opción.md');
+    expect(await shippedBy('1.0.2')).toEqual([7]);
+  });
+
+  it('credits the PR that wrote it, not one that renamed it', async () => {
+    repo.write('.changeset/one.md', "---\n'fixture': patch\n---\n\nAdd\n");
+    repo.commit('feat: add (#7)');
+    repo.git('mv', '.changeset/one.md', '.changeset/two.md');
+    repo.commit('chore: rename (#8)');
+    consume('.changeset/two.md');
+    expect(await shippedBy('1.0.2')).toEqual([7]);
+  });
+});
 
 describe('a version superseded before it was published', () => {
   it('credits its PRs with the version that shipped them', async () => {
@@ -174,6 +201,7 @@ describe('a version that was never tagged', () => {
 
     await expect(
       collect({
+        repo: 'o/r',
         cwd: repo.cwd,
         published,
         tags: await resolveTags(repo.cwd, published),

@@ -12,7 +12,7 @@ describe('parseChangelogDiff', () => {
       '+++ b/plugins/zod/CHANGELOG.md',
       '+- [#427](https://github.com/o/r/pull/427) - fix',
     ].join('\n');
-    expect(parseChangelogDiff(diff)).toEqual([
+    expect(parseChangelogDiff(diff, 'o/r')).toEqual([
       { path: 'packages/utils/CHANGELOG.md', pr: 421 },
       { path: 'plugins/zod/CHANGELOG.md', pr: 427 },
     ]);
@@ -24,19 +24,30 @@ describe('parseChangelogDiff', () => {
       '+- Updated dependencies [[`d6ddf69`](https://github.com/o/r/commit/d6ddf69)]:',
       '+  - fixture-utils@1.1.0',
     ].join('\n');
-    expect(parseChangelogDiff(diff)).toEqual([]);
+    expect(parseChangelogDiff(diff, 'o/r')).toEqual([]);
+  });
+
+  it('takes only the PR of each entry, not the ones its text mentions', () => {
+    const diff = [
+      '+++ b/CHANGELOG.md',
+      '+- [#7](https://github.com/o/r/pull/7) - Port https://github.com/other/lib/pull/3',
+      '+',
+      '+  Follows https://github.com/o/r/pull/5',
+      '+- Port https://github.com/other/lib/pull/4 ([#8](https://github.com/O/R/pull/8))',
+    ].join('\n');
+    expect(parseChangelogDiff(diff, 'o/r').map((entry) => entry.pr)).toEqual([7, 8]);
   });
 
   it('ignores removed lines', () => {
     const diff = ['+++ b/CHANGELOG.md', '-- [#1](https://github.com/o/r/pull/1) - gone'].join('\n');
-    expect(parseChangelogDiff(diff)).toEqual([]);
+    expect(parseChangelogDiff(diff, 'o/r')).toEqual([]);
   });
 
   it('handles a root-level changelog', () => {
     const diff = ['+++ b/CHANGELOG.md', '+- [#12](https://github.com/o/r/pull/12) - feat'].join(
       '\n',
     );
-    expect(parseChangelogDiff(diff)).toEqual([{ path: 'CHANGELOG.md', pr: 12 }]);
+    expect(parseChangelogDiff(diff, 'o/r')).toEqual([{ path: 'CHANGELOG.md', pr: 12 }]);
   });
 });
 

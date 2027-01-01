@@ -15,6 +15,7 @@ import { collect, resolveTags } from './collect.js';
 import { comment } from './comment.js';
 import type { CommentApi } from './comment.js';
 import { COMMENT_ON, oneOf, parsePublished, RESOLVE_VIA } from './inputs.js';
+import { mergedPullRequest } from './pull-request.js';
 import { renderSummary } from './summary.js';
 import { byNumber, errorMessage, serializeReleased } from './util.js';
 
@@ -55,19 +56,15 @@ async function run(): Promise<void> {
 
   const released = await collect({
     cwd,
+    repo: `${owner}/${repo}`,
     published,
     tags,
     resolveVia,
     includeDependents: getBooleanInput('include-dependents'),
-    commitToPullRequest: async (sha) => {
-      const { data } = await octokit.rest.repos.listPullRequestsAssociatedWithCommit({
-        owner,
-        repo,
-        commit_sha: sha,
-      });
-      // Open PRs whose branch contains the commit are listed too; only a merged one shipped it.
-      return data.find((pr) => pr.merged_at !== null)?.number ?? null;
-    },
+    commitToPullRequest: async (sha) =>
+      mergedPullRequest(async () =>
+        octokit.rest.repos.listPullRequestsAssociatedWithCommit({ owner, repo, commit_sha: sha }),
+      ),
   });
 
   setOutput('released', JSON.stringify(serializeReleased(released)));

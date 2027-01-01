@@ -1,23 +1,14 @@
-import { exec } from '@actions/exec';
+import { getExecOutput } from '@actions/exec';
 
 /** Run git and return trimmed stdout, throwing on a non-zero exit. */
 async function git(args: ReadonlyArray<string>, cwd: string): Promise<string> {
-  let stdout = '';
-  let stderr = '';
-  const code = await exec('git', [...args], {
-    cwd,
-    silent: true,
-    ignoreReturnCode: true,
-    listeners: {
-      stdout: (chunk) => {
-        stdout += chunk.toString();
-      },
-      stderr: (chunk) => {
-        stderr += chunk.toString();
-      },
-    },
-  });
-  if (code !== 0) {
+  // Without quotepath off, a non-ASCII path comes back quoted and escaped, naming no file.
+  const { exitCode, stdout, stderr } = await getExecOutput(
+    'git',
+    ['-c', 'core.quotepath=off', ...args],
+    { cwd, silent: true, ignoreReturnCode: true },
+  );
+  if (exitCode !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${stderr.trim()}`);
   }
   return stdout.trim();

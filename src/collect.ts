@@ -15,6 +15,8 @@ import {
 
 interface CollectOptions {
   cwd: string;
+  /** This repository's `owner/name`, to tell its PR links from another's. */
+  repo: string;
   published: ReadonlyArray<PublishedPackage>;
   resolveVia: ResolveVia;
   /** From `resolveTags`, which the caller also needs to link each release. */
@@ -116,15 +118,23 @@ function addDependent(released: Released, pr: number, ref: string): void {
 }
 
 /**
- * The commit that added `file`, searched from `ref` where it still exists.
- * Deliberately not `@changesets/git`'s getCommitsThatAddFiles: that passes `--follow`, which
- * requires the path to exist in the starting commit, so it finds nothing for a changeset the
- * release has already consumed. Changesets calls it before versioning; we run after.
+ * The commit that added `file`, searched from `ref` where it still exists. `--follow` goes past a
+ * rename, by a later PR or into `pre/` by a prerelease, to the PR that wrote the changeset. It also
+ * takes a new changeset much like another for a copy, hence the `C`.
+ * Not `@changesets/git`'s getCommitsThatAddFiles, which can only search from HEAD, where the
+ * release has already consumed it.
  */
 async function commitThatAddedFile(cwd: string, ref: string, file: string): Promise<string | null> {
-  // A prerelease's version commit moved it to `pre/`; the PR added it one folder up.
-  const added = file.replace('.changeset/pre/', '.changeset/');
-  const args = ['log', '--diff-filter=A', '--max-count=1', '--format=%H', ref, '--', added];
+  const args = [
+    'log',
+    '--follow',
+    '--diff-filter=AC',
+    '--max-count=1',
+    '--format=%H',
+    ref,
+    '--',
+    file,
+  ];
   let sha = await gitOrNull(args, cwd);
   // The oldest commit of a shallow clone seems to add every file, so look again once it has a parent.
   // oxlint-disable-next-line no-await-in-loop
@@ -214,17 +224,29 @@ async function collectViaChangesets(pass: Pass): Promise<Released> {
   return released;
 }
 
-/** Pull `/pull/N` links out of a changelog diff, keyed by the changelog file they landed in. */
-function parseChangelogDiff(diff: string): Array<ChangelogEntry> {
+/**
+ * The PR of each changelog entry a diff adds, keyed by the changelog it landed in. That is the first
+ * `/pull/N` link to this repository in the entry: its text may go on to mention other PRs.
+ */
+function parseChangelogDiff(diff: string, repo: string): Array<ChangelogEntry> {
   const out: Array<ChangelogEntry> = [];
   const seen = new Set<string>();
   let path = '';
+  let entryHasPr = false;
   for (const line of diff.split('\n')) {
     if (line.startsWith('+++ b/')) {
       path = line.slice('+++ b/'.length).trim();
     } else if (line.startsWith('+')) {
-      for (const match of line.matchAll(/\/pull\/(?<pr>\d+)/gu)) {
-        const pr = Number(match.groups?.pr);
+      // An entry's further lines are indented.
+      if (/^\+\S/u.test(line)) {
+        entryHasPr = false;
+      }
+      const own = [...line.matchAll(/\/(?<repo>[\w.-]+\/[\w.-]+)\/pull\/(?<pr>\d+)/gu)].find(
+        (match) => match.groups?.repo?.toLowerCase() === repo.toLowerCase(),
+      );
+      if (own !== undefined && !entryHasPr) {
+        entryHasPr = true;
+        const pr = Number(own.groups?.pr);
         const key = `${path}#${String(pr)}`;
         if (!seen.has(key)) {
           seen.add(key);
@@ -322,7 +344,7 @@ async function collectViaChangelog(pass: Pass): Promise<Released> {
   const released: Released = new Map();
   const diff = await git(['diff', `${versionSha}~1`, versionSha, '--', '*CHANGELOG.md'], cwd);
 
-  for (const { path, pr } of parseChangelogDiff(diff)) {
+  for (const { path, pr } of parseChangelogDiff(diff, options.repo)) {
     // oxlint-disable-next-line no-await-in-loop
     const ref = await refForChangelog(pass, path);
     if (ref !== null) {

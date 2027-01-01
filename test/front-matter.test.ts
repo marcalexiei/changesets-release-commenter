@@ -32,6 +32,7 @@ it('reads a changeset with metadata, and skips an unreadable one with a warning'
 
   const published = [{ name: 'fixture', version: '1.0.2' }];
   const released = await collect({
+    repo: 'o/r',
     cwd: repo.cwd,
     published,
     tags: await resolveTags(repo.cwd, published),

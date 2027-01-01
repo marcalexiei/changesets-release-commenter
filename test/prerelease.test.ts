@@ -22,6 +22,7 @@ const release = (version: string): void => {
 const shipped = async (version: string): Promise<ReturnType<typeof serializeReleased>> => {
   const published: Array<PublishedPackage> = [{ name: 'fixture', version }];
   const released = await collect({
+    repo: 'o/r',
     cwd: repo.cwd,
     published,
     tags: await resolveTags(repo.cwd, published),

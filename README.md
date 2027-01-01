@@ -126,8 +126,9 @@ dot notation parses as a subtraction.
      commit's parent. Their front matter names the packages as the author declared them, so this
      works with **any** changelog generator; one API call per changeset. In prerelease mode, each
      prerelease reports its own changesets, and the stable release reports them all again.
-   - **`changelog`** — `/pull/N` links in the `*CHANGELOG.md` diff, attributed to the package
-     owning each file. Zero API calls, but needs `@changesets/changelog-github`.
+   - **`changelog`** — the first `/pull/N` link to this repository in each entry the `*CHANGELOG.md`
+     diff adds, attributed to the package owning each file. Zero API calls, but needs
+     `@changesets/changelog-github`.
    - **`auto`** (default) — `changesets`, falling back to `changelog`. Both give identical output,
      so `auto` changes only the number of API calls.
 3. With `include-dependents` (default), also attributes packages republished _because_ of the
