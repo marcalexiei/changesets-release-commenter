@@ -113,6 +113,16 @@ describe('a changeset file', () => {
   });
 });
 
+it('credits the PR that replaced a changeset with its own, not the one that wrote the first', async () => {
+  repo.write('.changeset/brave-cats.md', "---\n'fixture': patch\n---\n\nFix the parser\n");
+  repo.commit('fix: parser (#7)');
+  rmSync(path.join(repo.cwd, '.changeset/brave-cats.md'));
+  repo.write('.changeset/silly-dogs.md', "---\n'fixture': patch\n---\n\nRewrite the lexer\n");
+  repo.commit('fix: lexer (#8)');
+  consume('.changeset/silly-dogs.md');
+  expect(await shippedBy('1.0.2')).toEqual([8]);
+});
+
 describe('a version superseded before it was published', () => {
   it('credits its PRs with the version that shipped them', async () => {
     repo.tag('v1.0.1');

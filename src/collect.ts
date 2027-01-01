@@ -120,7 +120,8 @@ function addDependent(released: Released, pr: number, ref: string): void {
 /**
  * The commit that added `file`, searched from `ref` where it still exists. `--follow` goes past a
  * rename, by a later PR or into `pre/` by a prerelease, to the PR that wrote the changeset. It also
- * takes a new changeset much like another for a copy, hence the `C`.
+ * takes a new changeset much like another for a copy, hence the `C`, and changesets are short enough
+ * that the default similarity would take a replacement for a rename, hence the `-M90%`.
  * Not `@changesets/git`'s getCommitsThatAddFiles, which can only search from HEAD, where the
  * release has already consumed it.
  */
@@ -128,6 +129,7 @@ async function commitThatAddedFile(cwd: string, ref: string, file: string): Prom
   const args = [
     'log',
     '--follow',
+    '-M90%',
     '--diff-filter=AC',
     '--max-count=1',
     '--format=%H',
@@ -225,8 +227,9 @@ async function collectViaChangesets(pass: Pass): Promise<Released> {
 }
 
 /**
- * The PR of each changelog entry a diff adds, keyed by the changelog it landed in. That is the first
- * `/pull/N` link to this repository in the entry: its text may go on to mention other PRs.
+ * The PR of each changelog entry a diff adds, keyed by the changelog it landed in. That is the link
+ * the entry opens with, which keeps the old name of a renamed repository, or else the first
+ * `/pull/N` link to this repository: its text may go on to mention other PRs.
  */
 function parseChangelogDiff(diff: string, repo: string): Array<ChangelogEntry> {
   const out: Array<ChangelogEntry> = [];
@@ -242,7 +245,9 @@ function parseChangelogDiff(diff: string, repo: string): Array<ChangelogEntry> {
         entryHasPr = false;
       }
       const own = [...line.matchAll(/\/(?<repo>[\w.-]+\/[\w.-]+)\/pull\/(?<pr>\d+)/gu)].find(
-        (match) => match.groups?.repo?.toLowerCase() === repo.toLowerCase(),
+        (match) =>
+          line.startsWith(`+- [#${match.groups?.pr ?? ''}](`) ||
+          match.groups?.repo?.toLowerCase() === repo.toLowerCase(),
       );
       if (own !== undefined && !entryHasPr) {
         entryHasPr = true;

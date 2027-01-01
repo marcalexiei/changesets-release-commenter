@@ -34,8 +34,9 @@ describe('parseChangelogDiff', () => {
       '+',
       '+  Follows https://github.com/o/r/pull/5',
       '+- Port https://github.com/other/lib/pull/4 ([#8](https://github.com/O/R/pull/8))',
+      '+- [#9](https://github.com/o/old-name/pull/9) - From before the repository was renamed',
     ].join('\n');
-    expect(parseChangelogDiff(diff, 'o/r').map((entry) => entry.pr)).toEqual([7, 8]);
+    expect(parseChangelogDiff(diff, 'o/r').map((entry) => entry.pr)).toEqual([7, 8, 9]);
   });
 
   it('ignores removed lines', () => {
