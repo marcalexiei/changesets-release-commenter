@@ -1,6 +1,10 @@
+import { mkdirSync, renameSync } from 'node:fs';
+import path from 'node:path';
+
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { collect, resolveTags } from '../src/collect.js';
+import { deletedChangesets } from '../src/version-commits.js';
 
 import type { Repo } from './fixtures/git.js';
 import { checkout, shallowClone, singlePackageBase } from './fixtures/repos.js';
@@ -69,6 +73,19 @@ describe('a tag that names a commit built on top of the version commit', () => {
     expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
   });
 
+  it('walks past a commit that renamed a changeset by hand', async () => {
+    repo.write('.changeset/next-one.md', "---\n'fixture': patch\n---\n\nNot released yet\n");
+    repo.commit('fix: not released yet');
+    renameSync(
+      path.join(repo.cwd, '.changeset/next-one.md'),
+      path.join(repo.cwd, '.changeset/later-one.md'),
+    );
+    repo.commit('chore: rename a changeset');
+    repo.tag('v1.0.1');
+
+    expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
+  });
+
   it('stops at a version commit that bumped nothing to the published version', async () => {
     repo.write('filler.txt', 'filler\n');
     repo.commit('chore: filler');
@@ -94,5 +111,26 @@ describe('a version that was never tagged', () => {
         commitToPullRequest,
       }),
     ).rejects.toThrow('Tried: fixture@9.9.9, v9.9.9. Newest tags for these packages: v1.0.1');
+  });
+});
+
+describe('the first v3 prerelease after upgrading from Changesets v2', () => {
+  it('leaves out the changesets v2 had already released', async () => {
+    repo.write('.changeset/pre.json', JSON.stringify({ mode: 'pre', changesets: ['released'] }));
+    repo.write('.changeset/released.md', "---\n'fixture': patch\n---\n\nReleased\n");
+    repo.write('.changeset/new.md', "---\n'fixture': patch\n---\n\nNew\n");
+    repo.commit('chore: a v2 prerelease, then a changeset');
+
+    repo.write('.changeset/pre.json', JSON.stringify({ mode: 'pre' }));
+    mkdirSync(path.join(repo.cwd, '.changeset/pre'));
+    for (const file of ['released.md', 'new.md']) {
+      renameSync(
+        path.join(repo.cwd, '.changeset', file),
+        path.join(repo.cwd, '.changeset/pre', file),
+      );
+    }
+    const sha = repo.commit('chore: release');
+
+    expect(await deletedChangesets(repo.cwd, sha)).toEqual(['.changeset/new.md']);
   });
 });

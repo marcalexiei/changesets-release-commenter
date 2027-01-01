@@ -148,6 +148,8 @@ fails at the end, and re-running retries only those.
 - `closingIssuesReferences` only sees closing keywords in the PR body. Issues closed by hand, or
   referenced only in a commit message, are missed.
 - A changeset committed straight to the default branch has no PR, so it is skipped.
+- Prereleases made with Changesets v2 resolve only through the changelog, so they need
+  `@changesets/changelog-github`.
 - A shallow clone is deepened automatically, but `fetch-depth: 0` starts deep and is faster.
 
 Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).

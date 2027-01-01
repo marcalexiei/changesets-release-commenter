@@ -7,25 +7,47 @@ import type { PublishedPackage } from './types.js';
 /** How far back from the tag to look for the version commits this publish shipped. */
 const VERSION_SEARCH_DEPTH = 100;
 
+/** The changesets Changesets v2 had already released, which it listed in `pre.json` and left in place. */
+async function releasedByV2(cwd: string, sha: string): Promise<Set<string>> {
+  const raw = await gitOrNull(['show', `${sha}:.changeset/pre.json`], cwd);
+  const ids = new Set<string>();
+  try {
+    const parsed: unknown = JSON.parse(raw ?? 'null');
+    if (typeof parsed === 'object' && parsed !== null && 'changesets' in parsed) {
+      for (const id of Array.isArray(parsed.changesets) ? parsed.changesets : []) {
+        ids.add(String(id));
+      }
+    }
+  } catch {
+    // Unreadable, so it lists nothing.
+  }
+  return ids;
+}
+
 /**
  * The `.changeset/*.md` files a commit consumed, ignoring the folder's own README.
  * `--no-renames` because a prerelease moves them to `.changeset/pre/` instead of deleting them.
  */
 async function deletedChangesets(cwd: string, sha: string): Promise<Array<string>> {
-  const files = await gitLines(
-    [
-      'diff',
-      '--no-renames',
-      '--diff-filter=D',
-      '--name-only',
-      `${sha}~1`,
-      sha,
-      '--',
-      '.changeset/*.md',
-    ],
+  const lines = await gitLines(
+    ['diff', '--no-renames', '--name-status', `${sha}~1`, sha, '--', '.changeset/*.md'],
     cwd,
   );
-  return files.filter((file) => !file.endsWith('/README.md'));
+  const paths = (status: string): Array<string> =>
+    lines.filter((line) => line.startsWith(`${status}\t`)).map((line) => line.slice(2));
+
+  const deleted = paths('D').filter((file) => !file.endsWith('/README.md'));
+  const added = new Set(paths('A'));
+  if (!deleted.some((file) => added.has(file.replace('.changeset/', '.changeset/pre/')))) {
+    return deleted;
+  }
+
+  // The first prerelease after upgrading from v2 also moves the ones v2 had released.
+  const released = await releasedByV2(cwd, `${sha}~1`);
+  return deleted.filter((file) => {
+    const id = file.slice('.changeset/'.length, -'.md'.length);
+    return !(released.has(id) && added.has(`.changeset/pre/${id}.md`));
+  });
 }
 
 /** The `name` and `version` fields of a package.json, empty when it is missing or unparseable. */
@@ -117,18 +139,21 @@ async function resolveVersionShas(
       // oxlint-disable-next-line no-await-in-loop
       const bumps = await versionBumps(cwd, sha);
       const explained = [...bumps.keys()].filter((name) => pending.get(name) === bumps.get(name));
-      if (explained.length === 0) {
+      // One that bumped nothing only renamed or removed a changeset by hand.
+      if (bumps.size > 0 && explained.length === 0) {
         break;
       }
       for (const name of explained) {
         pending.delete(name);
       }
-      if (shas.length > 0) {
-        info(`Version commit ${sha}: published only now, with ${shas[0] ?? ''}`);
-      } else if (sha !== releaseSha) {
-        info(`Version commit ${sha}: the tag names a commit built on top of it`);
+      if (explained.length > 0) {
+        if (shas.length > 0) {
+          info(`Version commit ${sha}: published only now, with ${shas[0] ?? ''}`);
+        } else if (sha !== releaseSha) {
+          info(`Version commit ${sha}: the tag names a commit built on top of it`);
+        }
+        shas.push(sha);
       }
-      shas.push(sha);
     }
     sha = parent;
   }
