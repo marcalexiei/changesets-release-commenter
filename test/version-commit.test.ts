@@ -1,12 +1,11 @@
-import { mkdirSync, renameSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { collect, resolveTags } from '../src/collect.js';
 import { deletedChangesets } from '../src/version-commits.js';
 
-import { pullRequestFromSubject } from './fixtures/git.js';
+import { shippedFrom } from './fixtures/collect.js';
 import type { Repo } from './fixtures/git.js';
 import { checkout, shallowClone, singlePackageBase } from './fixtures/repos.js';
 
@@ -17,37 +16,24 @@ import { checkout, shallowClone, singlePackageBase } from './fixtures/repos.js';
 
 let repo: Repo;
 
-/** Every commit maps to the same PR, which is all these tests need to tell resolution apart. */
-const commitToPullRequest = async (): Promise<number | null> => Promise.resolve(42);
+/** PR -> the packages it shipped. */
+const shipped = async (version = '1.0.1'): Promise<Record<string, Array<string>>> =>
+  Object.fromEntries(
+    Object.entries(await shippedFrom(repo, { fixture: version })).map(([pr, entry]) => [
+      pr,
+      entry.direct,
+    ]),
+  );
 
-/** The `name@version` list each PR shipped in, as a plain object the assertions can read. */
-const shipped = async (version = '1.0.1'): Promise<Record<string, Array<string>>> => {
-  const published = [{ name: 'fixture', version }];
-  const released = await collect({
-    repo: 'o/r',
-    cwd: repo.cwd,
-    published,
-    tags: await resolveTags(repo.cwd, published),
-    resolveVia: 'changesets',
-    includeDependents: false,
-    commitToPullRequest,
-  });
-  return Object.fromEntries([...released].map(([pr, entry]) => [pr, [...entry.direct].toSorted()]));
-};
+/** The PRs credited, in ascending order. */
+const shippedBy = async (version: string): Promise<Array<number>> =>
+  Object.keys(await shipped(version)).map(Number);
 
-/** The PRs credited, when each commit maps to the one its subject names. */
-const shippedBy = async (version: string): Promise<Array<number>> => {
-  const published = [{ name: 'fixture', version }];
-  const released = await collect({
-    repo: 'o/r',
-    cwd: repo.cwd,
-    published,
-    tags: await resolveTags(repo.cwd, published),
-    resolveVia: 'changesets',
-    includeDependents: false,
-    commitToPullRequest: pullRequestFromSubject(repo),
-  });
-  return [...released.keys()];
+const consume = (file: string): void => {
+  repo.git('rm', '--quiet', file);
+  repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.2' }));
+  repo.commit('chore: release');
+  repo.tag('v1.0.2');
 };
 
 beforeEach(() => {
@@ -81,18 +67,11 @@ const supersede = (): void => {
     ['first', '1.0.2'],
     ['second', '1.0.3'],
   ] as const) {
-    rmSync(path.join(repo.cwd, `.changeset/${id}.md`));
+    repo.git('rm', '--quiet', `.changeset/${id}.md`);
     repo.write('package.json', JSON.stringify({ name: 'fixture', version }));
     repo.commit('chore: release');
   }
   repo.tag('v1.0.3');
-};
-
-const consume = (file: string): void => {
-  rmSync(path.join(repo.cwd, file));
-  repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.2' }));
-  repo.commit('chore: release');
-  repo.tag('v1.0.2');
 };
 
 describe('a changeset file', () => {
@@ -116,7 +95,7 @@ describe('a changeset file', () => {
 it('credits the PR that replaced a changeset with its own, not the one that wrote the first', async () => {
   repo.write('.changeset/brave-cats.md', "---\n'fixture': patch\n---\n\nFix the parser\n");
   repo.commit('fix: parser (#7)');
-  rmSync(path.join(repo.cwd, '.changeset/brave-cats.md'));
+  repo.git('rm', '--quiet', '.changeset/brave-cats.md');
   repo.write('.changeset/silly-dogs.md', "---\n'fixture': patch\n---\n\nRewrite the lexer\n");
   repo.commit('fix: lexer (#8)');
   consume('.changeset/silly-dogs.md');
@@ -127,7 +106,7 @@ describe('a version superseded before it was published', () => {
   it('credits its PRs with the version that shipped them', async () => {
     repo.tag('v1.0.1');
     supersede();
-    expect(await shippedBy('1.0.3')).toEqual([8, 7]);
+    expect(await shippedBy('1.0.3')).toEqual([7, 8]);
   });
 
   it('leaves out untagged versions when no earlier one has a tag either', async () => {
@@ -144,10 +123,7 @@ describe('a shallow clone that ends after the commit that added the changeset', 
     for (let index = 0; index < 60; index += 1) {
       repo.git('commit', '--quiet', '--allow-empty', '--message', 'chore: unrelated (#8)');
     }
-    rmSync(path.join(repo.cwd, '.changeset/old-one.md'));
-    repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.2' }));
-    repo.commit('chore: release');
-    repo.tag('v1.0.2');
+    consume('.changeset/old-one.md');
     repo = shallowClone(repo, 1);
   });
 
@@ -184,10 +160,7 @@ describe('a tag that names a commit built on top of the version commit', () => {
   it('walks past a commit that renamed a changeset by hand', async () => {
     repo.write('.changeset/next-one.md', "---\n'fixture': patch\n---\n\nNot released yet\n");
     repo.commit('fix: not released yet');
-    renameSync(
-      path.join(repo.cwd, '.changeset/next-one.md'),
-      path.join(repo.cwd, '.changeset/later-one.md'),
-    );
+    repo.git('mv', '.changeset/next-one.md', '.changeset/later-one.md');
     repo.commit('chore: rename a changeset');
     repo.tag('v1.0.1');
 
@@ -207,19 +180,9 @@ describe('a version that was never tagged', () => {
   it('names the newest tags of the same package', async () => {
     repo.tag('v1.0.1');
     repo.tag('unrelated');
-    const published = [{ name: 'fixture', version: '9.9.9' }];
-
-    await expect(
-      collect({
-        repo: 'o/r',
-        cwd: repo.cwd,
-        published,
-        tags: await resolveTags(repo.cwd, published),
-        resolveVia: 'changesets',
-        includeDependents: false,
-        commitToPullRequest,
-      }),
-    ).rejects.toThrow('Tried: fixture@9.9.9, v9.9.9. Newest tags for these packages: v1.0.1');
+    await expect(shipped('9.9.9')).rejects.toThrow(
+      'Tried: fixture@9.9.9, v9.9.9. Newest tags for these packages: v1.0.1',
+    );
   });
 });
 
@@ -232,12 +195,7 @@ describe('the first v3 prerelease after upgrading from Changesets v2', () => {
 
     repo.write('.changeset/pre.json', JSON.stringify({ mode: 'pre' }));
     mkdirSync(path.join(repo.cwd, '.changeset/pre'));
-    for (const file of ['released.md', 'new.md']) {
-      renameSync(
-        path.join(repo.cwd, '.changeset', file),
-        path.join(repo.cwd, '.changeset/pre', file),
-      );
-    }
+    repo.git('mv', '.changeset/released.md', '.changeset/new.md', '.changeset/pre/');
     const sha = repo.commit('chore: release');
 
     expect(await deletedChangesets(repo.cwd, sha)).toEqual(['.changeset/new.md']);

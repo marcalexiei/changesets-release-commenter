@@ -62,9 +62,9 @@ function singlePackageBase(): string {
       '.changeset/tidy-pandas-clap.md',
       "---\n'fixture': patch\n---\n\nSomething happened\n",
     );
-    repo.commit('fix: something');
+    repo.commit('fix: something (#42)');
 
-    rmSync(path.join(repo.cwd, '.changeset/tidy-pandas-clap.md'));
+    repo.git('rm', '--quiet', '.changeset/tidy-pandas-clap.md');
     repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.1' }));
     repo.write('CHANGELOG.md', '# fixture\n\n## 1.0.1\n');
     repo.commit('chore: release');
@@ -106,8 +106,7 @@ function workspaceBase(): string {
     );
     repo.commit('fix(plugin-a): correct a path (#6)');
 
-    rmSync(path.join(repo.cwd, '.changeset/brave-otters-sing.md'));
-    rmSync(path.join(repo.cwd, '.changeset/lazy-moths-run.md'));
+    repo.git('rm', '--quiet', '.changeset/brave-otters-sing.md', '.changeset/lazy-moths-run.md');
     repo.write(
       'packages/utils/package.json',
       JSON.stringify({ name: 'fixture-utils', version: '1.1.0' }),

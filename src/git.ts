@@ -1,4 +1,5 @@
 import { getExecOutput } from '@actions/exec';
+import { deepenCloneBy, isRepoShallow } from '@changesets/git';
 
 /** Run git and return trimmed stdout, throwing on a non-zero exit. */
 async function git(args: ReadonlyArray<string>, cwd: string): Promise<string> {
@@ -26,13 +27,20 @@ async function gitFiles(specs: ReadonlyArray<string>, cwd: string): Promise<Map<
   if (specs.length === 0) {
     return files;
   }
-  const { stdout } = await getExecOutput('git', ['cat-file', '--batch'], {
+  // Sizes count raw bytes, which decoding a file that is not UTF-8 would change.
+  const chunks: Array<Buffer> = [];
+  await getExecOutput('git', ['cat-file', '--batch'], {
     cwd,
     silent: true,
     input: Buffer.from(`${specs.join('\n')}\n`),
+    listeners: {
+      stdout: (chunk) => {
+        chunks.push(chunk);
+      },
+    },
   });
   // Each is a `<sha> blob <size>` line, that many bytes and a newline, or one `<spec> missing` line.
-  let rest = Buffer.from(stdout);
+  let rest = Buffer.concat(chunks);
   for (const spec of specs) {
     const start = rest.indexOf('\n') + 1;
     const size = / blob (?<size>\d+)$/u.exec(rest.subarray(0, start - 1).toString())?.groups?.size;
@@ -66,4 +74,27 @@ async function gitSucceeds(args: ReadonlyArray<string>, cwd: string): Promise<bo
   }
 }
 
-export { git, gitFiles, gitLines, gitOrNull, gitSucceeds };
+/**
+ * Makes `sha`'s parent available, deepening a shallow clone that ends at `sha` and so shows it as
+ * a root. `cut` when it still ends there.
+ */
+async function reachParent(cwd: string, sha: string): Promise<'reached' | 'root' | 'cut'> {
+  const hasParent = async (): Promise<boolean> => gitSucceeds(['cat-file', '-e', `${sha}~1`], cwd);
+  if (await hasParent()) {
+    return 'reached';
+  }
+  if (!(await isRepoShallow({ cwd }))) {
+    return 'root';
+  }
+  try {
+    await deepenCloneBy({ by: 50, cwd });
+  } catch {
+    return 'cut';
+  }
+  if (await hasParent()) {
+    return 'reached';
+  }
+  return (await isRepoShallow({ cwd })) ? 'cut' : 'root';
+}
+
+export { git, gitFiles, gitLines, gitOrNull, reachParent };

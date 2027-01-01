@@ -1,7 +1,7 @@
 import { info, warning } from '@actions/core';
 
 import type { CommentOn, ReleaseEntry, Released } from './types.js';
-import { byNumber, errorMessage } from './util.js';
+import { byNumber, errorMessage, leadingRefs, mergeEntry } from './util.js';
 
 interface CommentApi {
   listCommentBodies: (issue: number) => Promise<Array<string>>;
@@ -51,11 +51,6 @@ const FOOTER =
 /** The marker carries the package set, so re-running the same release is a no-op. */
 function markerFor(markerId: string, refs: ReadonlyArray<string>): string {
   return `<!-- ${markerId}:${refs.toSorted().join(',')} -->`;
-}
-
-/** What a comment leads with: the dependents stand in when no direct package was published. */
-function leadingRefs(entry: ReleaseEntry): Array<string> {
-  return [...(entry.direct.size > 0 ? entry.direct : entry.dependents)];
 }
 
 /**
@@ -192,16 +187,7 @@ async function groupIssues(
           dependents: new Set<string>(),
           prs: new Set<number>(),
         };
-        for (const ref of released.direct) {
-          entry.direct.add(ref);
-        }
-        for (const ref of released.dependents) {
-          entry.dependents.add(ref);
-        }
-        // One PR's dependent can be what another changed directly.
-        for (const ref of entry.direct) {
-          entry.dependents.delete(ref);
-        }
+        mergeEntry(entry, released);
         entry.prs.add(pr);
         issues.set(issue, entry);
       } else {

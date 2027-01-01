@@ -2,13 +2,11 @@ import { info, warning } from '@actions/core';
 import { deepenCloneBy, getAllTags, isRepoShallow } from '@changesets/git';
 import { parseChangesetFile } from '@changesets/parse';
 
-import { git, gitLines, gitOrNull, gitSucceeds } from './git.js';
-import type { PublishedPackage, ReleaseEntry, Released, ResolveVia } from './types.js';
-import { errorMessage, tagCandidates } from './util.js';
+import { git, gitFiles, gitLines, gitOrNull, reachParent } from './git.js';
+import type { PublishedPackage, Released, ResolveVia } from './types.js';
+import { errorMessage, mergeEntry, tagCandidates } from './util.js';
 import {
   deletedChangesets,
-  isShallowBoundary,
-  parentOf,
   readManifest,
   resolveVersionCommits,
   revertsVersions,
@@ -37,6 +35,8 @@ interface Pass {
   /** The commit that consumed the changesets, which is not always the tagged one. */
   versionSha: string;
   refFor: RefFor;
+  /** `revertsVersions`, cached. */
+  reverts: (sha: string) => Promise<boolean>;
 }
 
 interface ChangelogEntry {
@@ -96,82 +96,67 @@ async function resolveReleaseSha(
   throw new Error(`No tag from published-packages resolves to a commit. Tried: ${tried}. ${hint}`);
 }
 
-function entryFor(released: Released, pr: number): ReleaseEntry {
-  const existing = released.get(pr);
-  if (existing !== undefined) {
-    return existing;
-  }
-  const created: ReleaseEntry = { direct: new Set<string>(), dependents: new Set<string>() };
-  released.set(pr, created);
-  return created;
+/** One lookup per commit, however often it is asked for. */
+function cached<Value>(lookup: (sha: string) => Promise<Value>): (sha: string) => Promise<Value> {
+  const cache = new Map<string, Promise<Value>>();
+  return async (sha) => {
+    const hit = cache.get(sha) ?? lookup(sha);
+    cache.set(sha, hit);
+    return hit;
+  };
 }
 
-function add(released: Released, pr: number, ref: string): void {
-  entryFor(released, pr).direct.add(ref);
+function credit(released: Released, pr: number, shipped: Parameters<typeof mergeEntry>[1]): void {
+  const entry = released.get(pr) ?? { direct: new Set<string>(), dependents: new Set<string>() };
+  mergeEntry(entry, shipped);
+  released.set(pr, entry);
 }
 
-/** A dependent never shadows a direct mention of the same package. */
-function addDependent(released: Released, pr: number, ref: string): void {
-  const entry = entryFor(released, pr);
-  if (!entry.direct.has(ref)) {
-    entry.dependents.add(ref);
-  }
+/** The newest commit `git log` selects with `args`, its first parent, and the file it changed. */
+async function newestCommit(
+  cwd: string,
+  ...args: Array<string>
+): Promise<{ sha: string; parent: string | undefined; file: string | undefined } | null> {
+  const log = ['log', '--max-count=1', '--format=%H %P', '--name-only', ...args];
+  const [commit = '', file] = await gitLines(log, cwd);
+  const [sha, parent] = commit.split(' ').filter((part) => part !== '');
+  return sha === undefined ? null : { sha, parent, file };
 }
 
 /**
- * The commit that added `file`, searched from `ref` where it still exists. `--follow` goes past a
- * rename, by a later PR or into `pre/` by a prerelease, to the PR that wrote the changeset. It also
- * takes a new changeset much like another for a copy, hence the `C`, and changesets are short enough
- * that the default similarity would take a replacement for a rename, hence the `-M90%`.
- * Not `@changesets/git`'s getCommitsThatAddFiles, which can only search from HEAD, where the
- * release has already consumed it.
+ * The commit that added `file`, searched from `ref`: @changesets/git's own lookup starts at HEAD.
+ * `C` because `--follow` takes a new changeset much like another for a copy, and `-M90%` because
+ * the default similarity takes a replacement for a rename.
  */
-async function commitThatAddedFile(cwd: string, ref: string, file: string): Promise<string | null> {
-  const args = [
-    'log',
-    '--follow',
-    '-M90%',
-    '--diff-filter=AC',
-    '--max-count=1',
-    '--format=%H',
-    '--name-only',
-    ref,
-    '--',
-    file,
-  ];
-  let [sha, added] = await gitLines(args, cwd);
-  // The oldest commit of a shallow clone seems to add every file, so look again once it has a parent.
-  // oxlint-disable-next-line no-await-in-loop
-  while (sha !== undefined && (await isShallowBoundary(cwd, sha))) {
-    // oxlint-disable-next-line no-await-in-loop
-    if ((await parentOf(cwd, sha)) === null) {
+async function commitThatAddedFile(pass: Pass, ref: string, file: string): Promise<string | null> {
+  const { cwd } = pass.options;
+  const args = ['--follow', '-M90%', '--diff-filter=AC', ref, '--', file];
+  const added = await newestCommit(cwd, ...args);
+  if (added === null) {
+    return null;
+  }
+  const { sha, parent, file: name = file } = added;
+  if (parent === undefined) {
+    // The oldest commit of a shallow clone seems to add every file.
+    const end = await reachParent(cwd, sha);
+    if (end === 'reached') {
+      return commitThatAddedFile(pass, ref, file);
+    }
+    if (end === 'cut') {
       warning(
         `${file}: the shallow history ends before the commit that added it. Use fetch-depth: 0.`,
       );
       return null;
     }
-    // oxlint-disable-next-line no-await-in-loop
-    [sha, added] = await gitLines(args, cwd);
   }
-  if (sha === undefined || added === undefined || !(await revertsVersions(cwd, sha))) {
-    return sha ?? null;
+  if (!(await pass.reverts(sha))) {
+    return sha;
   }
 
   // Reverting a version commit put the changeset back, so find who wrote it before that consumed it.
-  const [consumer] = await gitLines(
-    [
-      'log',
-      '--no-renames',
-      '--diff-filter=D',
-      '--max-count=1',
-      '--format=%H',
-      `${sha}~1`,
-      '--',
-      added,
-    ],
-    cwd,
-  );
-  return consumer === undefined ? sha : commitThatAddedFile(cwd, `${consumer}~1`, added);
+  const removal = ['--no-renames', '--diff-filter=D', `${sha}~1`, '--', name];
+  const consumer = await newestCommit(cwd, ...removal);
+  return consumer === null ? sha : commitThatAddedFile(pass, `${consumer.sha}~1`, name);
 }
 
 /** The packages a changeset names. One that cannot be read must not cost the others their comments. */
@@ -191,11 +176,10 @@ function changesetPackages(file: string, contents: string): Array<string> {
 async function resolveChangeset(
   pass: Pass,
   file: string,
+  contents: string | undefined,
 ): Promise<{ pr: number; names: ReadonlyArray<string> } | null> {
   const { options, versionSha } = pass;
-  const { cwd } = options;
-  const contents = await gitOrNull(['show', `${versionSha}~1:${file}`], cwd);
-  if (contents === null) {
+  if (contents === undefined) {
     info(`  ${file}: unreadable at ${versionSha}~1`);
     return null;
   }
@@ -206,7 +190,7 @@ async function resolveChangeset(
     return null;
   }
 
-  const sha = await commitThatAddedFile(cwd, `${versionSha}~1`, file);
+  const sha = await commitThatAddedFile(pass, `${versionSha}~1`, file);
   if (sha === null) {
     info(`  ${file}: no commit added it`);
     return null;
@@ -230,18 +214,23 @@ async function collectViaChangesets(pass: Pass): Promise<Released> {
   const { options, versionSha, refFor } = pass;
   const released: Released = new Map();
   const deleted = await deletedChangesets(options.cwd, versionSha);
+  const specFor = (file: string): string => `${versionSha}~1:${file}`;
+  const contents = await gitFiles(
+    deleted.map((file) => specFor(file)),
+    options.cwd,
+  );
 
   for (const file of deleted) {
     // One API call per changeset, serialized so a large release does not trip rate limits.
     // oxlint-disable-next-line no-await-in-loop
-    const resolved = await resolveChangeset(pass, file);
+    const resolved = await resolveChangeset(pass, file, contents.get(specFor(file)));
     if (resolved !== null) {
       for (const name of resolved.names) {
         const ref = refFor(name);
         if (ref === null) {
           info(`  ${file}: ${name} not released by this publish`);
         } else {
-          add(released, resolved.pr, ref);
+          credit(released, resolved.pr, { direct: [ref] });
         }
       }
     }
@@ -249,38 +238,38 @@ async function collectViaChangesets(pass: Pass): Promise<Released> {
   return released;
 }
 
-/**
- * The PR of each changelog entry a diff adds, keyed by the changelog it landed in. That is the link
- * the entry opens with, which keeps the old name of a renamed repository, or else the first
- * `/pull/N` link to this repository: its text may go on to mention other PRs.
- */
-function parseChangelogDiff(diff: string, repo: string): Array<ChangelogEntry> {
-  const out: Array<ChangelogEntry> = [];
-  const seen = new Set<string>();
+/** The lines a changelog diff adds, each with the changelog it landed in. */
+function addedLines(diff: string): Array<{ path: string; line: string }> {
+  const out: Array<{ path: string; line: string }> = [];
   let path = '';
-  let entryHasPr = false;
   for (const line of diff.split('\n')) {
     if (line.startsWith('+++ b/')) {
       path = line.slice('+++ b/'.length).trim();
     } else if (line.startsWith('+')) {
-      // An entry's further lines are indented.
-      if (/^\+\S/u.test(line)) {
-        entryHasPr = false;
-      }
-      const own = [...line.matchAll(/\/(?<repo>[\w.-]+\/[\w.-]+)\/pull\/(?<pr>\d+)/gu)].find(
-        (match) =>
-          line.startsWith(`+- [#${match.groups?.pr ?? ''}](`) ||
-          match.groups?.repo?.toLowerCase() === repo.toLowerCase(),
-      );
-      if (own !== undefined && !entryHasPr) {
-        entryHasPr = true;
-        const pr = Number(own.groups?.pr);
-        const key = `${path}#${String(pr)}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          out.push({ path, pr });
-        }
-      }
+      out.push({ path, line: line.slice(1) });
+    }
+  }
+  return out;
+}
+
+/**
+ * The PR of each changelog entry a diff adds: the link it opens with, which keeps the old name of a
+ * renamed repository, or else its first link to this one, since its text may mention other PRs.
+ */
+function parseChangelogDiff(diff: string, repo: string): Array<ChangelogEntry> {
+  const out: Array<ChangelogEntry> = [];
+  let entryHasPr = false;
+  for (const { path, line } of addedLines(diff)) {
+    // An entry's further lines are indented.
+    entryHasPr &&= !/^\S/u.test(line);
+    const own = [...line.matchAll(/\/(?<repo>[\w.-]+\/[\w.-]+)\/pull\/(?<pr>\d+)/gu)].find(
+      (match) =>
+        line.startsWith(`- [#${match.groups?.pr ?? ''}](`) ||
+        match.groups?.repo?.toLowerCase() === repo.toLowerCase(),
+    );
+    if (own !== undefined && !entryHasPr) {
+      entryHasPr = true;
+      out.push({ path, pr: Number(own.groups?.pr) });
     }
   }
   return out;
@@ -298,34 +287,37 @@ const BUMP_COMMIT =
  * The commit identifies the change that caused the bump, which resolves to the PR that made it.
  */
 function parseDependencyBumps(diff: string): Array<{ path: string; sha: string }> {
-  const out: Array<{ path: string; sha: string }> = [];
-  const seen = new Set<string>();
-  let path = '';
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('+++ b/')) {
-      path = line.slice('+++ b/'.length).trim();
-    } else if (line.startsWith('+') && line.includes('Updated dependencies')) {
-      for (const match of line.matchAll(BUMP_COMMIT)) {
-        const sha = match.groups?.linked ?? match.groups?.bare ?? '';
-        const key = `${path}#${sha}`;
-        if (sha !== '' && !seen.has(key)) {
-          seen.add(key);
-          out.push({ path, sha });
-        }
-      }
-    }
-  }
-  return out;
+  return addedLines(diff)
+    .filter(({ line }) => line.includes('Updated dependencies'))
+    .flatMap(({ path, line }) =>
+      [...line.matchAll(BUMP_COMMIT)].map(({ groups }) => ({
+        path,
+        sha: groups?.linked ?? groups?.bare ?? '',
+      })),
+    );
 }
 
-/** The published `name@version` of the package owning a changelog path, or null. */
-async function refForChangelog(pass: Pass, path: string): Promise<string | null> {
-  const { options, versionSha, refFor } = pass;
-  const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '.';
-  const pkgJson = dir === '.' ? 'package.json' : `${dir}/package.json`;
-  const raw = await gitOrNull(['show', `${versionSha}:${pkgJson}`], options.cwd);
-  const name = readManifest(raw).name ?? null;
-  return name === null ? null : refFor(name);
+/** changelog path -> the published `name@version` of the package owning it, where there is one. */
+async function refsForChangelogs(
+  { options, versionSha, refFor }: Pass,
+  entries: ReadonlyArray<{ path: string }>,
+): Promise<Map<string, string>> {
+  const specFor = (path: string): string =>
+    `${versionSha}:${path.replace(/[^/]*$/u, 'package.json')}`;
+  const paths = [...new Set(entries.map(({ path }) => path))];
+  const manifests = await gitFiles(
+    paths.map((path) => specFor(path)),
+    options.cwd,
+  );
+  const refs = new Map<string, string>();
+  for (const path of paths) {
+    const { name } = readManifest(manifests.get(specFor(path)) ?? null);
+    const ref = name === undefined ? null : refFor(name);
+    if (ref !== null) {
+      refs.set(path, ref);
+    }
+  }
+  return refs;
 }
 
 /**
@@ -339,28 +331,23 @@ async function collectDependents(pass: Pass, released: Released): Promise<void> 
     options.cwd,
   );
   const bumps = parseDependencyBumps(diff);
-  if (bumps.length === 0) {
-    return;
-  }
-
-  for (const { path, sha } of bumps) {
+  const refs = await refsForChangelogs(pass, bumps);
+  const causeOf = cached(async (sha) => {
     // In full, so it shares the cached lookup of the changeset the same commit added.
-    // oxlint-disable-next-line no-await-in-loop
     const full = await gitOrNull(
       ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`],
       options.cwd,
     );
     // Changesets names a revert that put changesets back, which is not the change that caused the bump.
+    const reverts = full !== null && (await pass.reverts(full));
+    return reverts ? null : options.commitToPullRequest(full ?? sha);
+  });
+  for (const { path, sha } of bumps) {
+    const ref = refs.get(path);
     // oxlint-disable-next-line no-await-in-loop
-    const reverts = full !== null && (await revertsVersions(options.cwd, full));
-    // oxlint-disable-next-line no-await-in-loop
-    const pr = reverts ? null : await options.commitToPullRequest(full ?? sha);
-    if (pr !== null) {
-      // oxlint-disable-next-line no-await-in-loop
-      const ref = await refForChangelog(pass, path);
-      if (ref !== null) {
-        addDependent(released, pr, ref);
-      }
+    const pr = ref === undefined ? null : await causeOf(sha);
+    if (ref !== undefined && pr !== null) {
+      credit(released, pr, { dependents: [ref] });
     }
   }
 }
@@ -375,11 +362,12 @@ async function collectViaChangelog(pass: Pass): Promise<Released> {
   const released: Released = new Map();
   const diff = await git(['diff', `${versionSha}~1`, versionSha, '--', '*CHANGELOG.md'], cwd);
 
-  for (const { path, pr } of parseChangelogDiff(diff, options.repo)) {
-    // oxlint-disable-next-line no-await-in-loop
-    const ref = await refForChangelog(pass, path);
-    if (ref !== null) {
-      add(released, pr, ref);
+  const entries = parseChangelogDiff(diff, options.repo);
+  const refs = await refsForChangelogs(pass, entries);
+  for (const { path, pr } of entries) {
+    const ref = refs.get(path);
+    if (ref !== undefined) {
+      credit(released, pr, { direct: [ref] });
     }
   }
   return released;
@@ -402,22 +390,10 @@ async function collectDirect(pass: Pass): Promise<Released> {
   return collectViaChangelog(pass);
 }
 
-/** One API call per commit for the whole run: a changeset's commit usually also bumped its dependents. */
-function cachedLookup(
-  lookup: CollectOptions['commitToPullRequest'],
-): CollectOptions['commitToPullRequest'] {
-  const cache = new Map<string, Promise<number | null>>();
-  return async (sha) => {
-    const hit = cache.get(sha) ?? lookup(sha);
-    cache.set(sha, hit);
-    return hit;
-  };
-}
-
 async function collect(uncached: CollectOptions): Promise<Released> {
   const options = {
     ...uncached,
-    commitToPullRequest: cachedLookup(uncached.commitToPullRequest),
+    commitToPullRequest: cached(uncached.commitToPullRequest),
   };
   const { cwd, published, tags } = options;
 
@@ -426,43 +402,37 @@ async function collect(uncached: CollectOptions): Promise<Released> {
 
   const releaseSha = await resolveReleaseSha(cwd, published, tags);
 
-  // Before the root check: a commit on the shallow boundary lists no parents either.
   if (await isRepoShallow({ cwd })) {
     info('Shallow clone — deepening to reach the release commit history.');
     await deepenCloneBy({ by: 50, cwd });
   }
 
-  const revList = await git(['rev-list', '--parents', '-n1', releaseSha], cwd);
-  if (revList.split(/\s+/u).length <= 1) {
+  const end = await reachParent(cwd, releaseSha);
+  if (end === 'cut') {
+    throw new Error(`${releaseSha}~1 is unreachable. Use fetch-depth: 0.`);
+  }
+  if (end === 'root') {
     info('Release commit is the repository root — no earlier state to compare against.');
     return new Map();
   }
 
-  if (!(await gitSucceeds(['cat-file', '-e', `${releaseSha}~1`], cwd))) {
-    throw new Error(`${releaseSha}~1 is unreachable. Use fetch-depth: 0.`);
-  }
-
   const versionCommits = await resolveVersionCommits(cwd, releaseSha, published);
-  const passes = versionCommits.map(({ sha, alreadyReleased }): Pass => ({
+  const reverts = cached(async (sha) => revertsVersions(cwd, sha));
+  const passes = versionCommits.map(({ sha, packages }): Pass => ({
     options,
     versionSha: sha,
-    refFor: (name) => (alreadyReleased.has(name) ? null : refFor(name)),
+    refFor: (name) => (packages.has(name) ? refFor(name) : null),
+    reverts,
   }));
   const released: Released = new Map();
   for (const pass of passes) {
     // oxlint-disable-next-line no-await-in-loop
     const direct = await collectDirect(pass);
     for (const [pr, entry] of direct) {
-      for (const ref of entry.direct) {
-        add(released, pr, ref);
-      }
+      credit(released, pr, entry);
     }
-  }
-
-  // Dependents always come from the changelog: only it records why a package was republished.
-  // After every direct one, so a dependent never shadows a direct mention from another pass.
-  if (options.includeDependents) {
-    for (const pass of passes) {
+    // Always from the changelog: only it records why a package was republished.
+    if (options.includeDependents) {
       // oxlint-disable-next-line no-await-in-loop
       await collectDependents(pass, released);
     }

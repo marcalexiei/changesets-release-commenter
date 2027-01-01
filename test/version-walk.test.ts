@@ -1,12 +1,6 @@
-import { rmSync } from 'node:fs';
-import path from 'node:path';
-
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { collect, resolveTags } from '../src/collect.js';
-import { serializeReleased } from '../src/util.js';
-
-import { pullRequestFromSubject } from './fixtures/git.js';
+import { shippedFrom } from './fixtures/collect.js';
 import type { Repo } from './fixtures/git.js';
 import { checkout, workspaceBase } from './fixtures/repos.js';
 
@@ -27,7 +21,7 @@ const change = (pr: number, name: string): void => {
 /** A version commit consuming those PRs' changesets. */
 const release = (prs: ReadonlyArray<number>, versions: Record<string, string>): void => {
   for (const pr of prs) {
-    rmSync(path.join(repo.cwd, `.changeset/pr-${String(pr)}.md`));
+    repo.git('rm', '--quiet', `.changeset/pr-${String(pr)}.md`);
   }
   for (const [name, version] of Object.entries(versions)) {
     setVersion(name, version);
@@ -35,21 +29,8 @@ const release = (prs: ReadonlyArray<number>, versions: Record<string, string>): 
   repo.commit('chore: release');
 };
 
-const shipped = async (
-  versions: Record<string, string>,
-): Promise<ReturnType<typeof serializeReleased>> => {
-  const published = Object.entries(versions).map(([name, version]) => ({ name, version }));
-  const released = await collect({
-    cwd: repo.cwd,
-    repo: 'o/r',
-    published,
-    tags: await resolveTags(repo.cwd, published),
-    resolveVia: 'changesets',
-    includeDependents: false,
-    commitToPullRequest: pullRequestFromSubject(repo),
-  });
-  return serializeReleased(released);
-};
+const shipped = async (versions: Record<string, string>): ReturnType<typeof shippedFrom> =>
+  shippedFrom(repo, versions);
 
 const direct = (...refs: Array<string>): { direct: Array<string>; dependents: Array<string> } => ({
   direct: refs,

@@ -21,7 +21,7 @@ const IDENTITY = {
 interface Repo {
   cwd: string;
   git: (...args: Array<string>) => string;
-  write: (file: string, contents: string) => void;
+  write: (file: string, contents: string | Buffer) => void;
   commit: (message: string) => string;
   tag: (name: string) => void;
 }
@@ -30,7 +30,7 @@ function openRepo(cwd: string): Repo {
   const git = (...args: Array<string>): string =>
     execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...IDENTITY } });
 
-  const write = (file: string, contents: string): void => {
+  const write = (file: string, contents: string | Buffer): void => {
     const target = path.join(cwd, file);
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, contents);
