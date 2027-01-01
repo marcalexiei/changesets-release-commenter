@@ -1,7 +1,7 @@
 import { info, warning } from '@actions/core';
 import { deepenCloneBy, isRepoShallow } from '@changesets/git';
 
-import { gitLines, gitOrNull } from './git.js';
+import { gitLines, gitOrNull, gitSucceeds } from './git.js';
 import type { PublishedPackage } from './types.js';
 
 /** How far back from the tag to look for the version commits this publish shipped. */
@@ -88,6 +88,13 @@ async function versionBumps(cwd: string, sha: string): Promise<Map<string, strin
   return bumps;
 }
 
+/** Whether a shallow clone ends at `sha`, which git then shows as a commit without parents. */
+async function isShallowBoundary(cwd: string, sha: string): Promise<boolean> {
+  return (
+    !(await gitSucceeds(['cat-file', '-e', `${sha}~1`], cwd)) && (await isRepoShallow({ cwd }))
+  );
+}
+
 /** `sha`'s first parent, deepening a shallow clone that ends at `sha`; null at the root. */
 async function parentOf(cwd: string, sha: string): Promise<string | null> {
   const args = ['rev-parse', '--verify', '--quiet', `${sha}~1`];
@@ -160,4 +167,4 @@ async function resolveVersionShas(
   return shas.length === 0 ? [releaseSha] : shas;
 }
 
-export { deletedChangesets, readManifest, resolveVersionShas };
+export { deletedChangesets, isShallowBoundary, parentOf, readManifest, resolveVersionShas };

@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { collect, resolveTags } from '../src/collect.js';
 import { deletedChangesets } from '../src/version-commits.js';
 
+import { pullRequestFromSubject } from './fixtures/git.js';
 import type { Repo } from './fixtures/git.js';
 import { checkout, shallowClone, singlePackageBase } from './fixtures/repos.js';
 
@@ -51,6 +52,46 @@ describe('a shallow clone', () => {
     repo = shallowClone(repo, 1);
 
     expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
+  });
+});
+
+describe('a shallow clone that ends after the commit that added the changeset', () => {
+  const published = [{ name: 'fixture', version: '1.0.2' }];
+
+  const shippedBy = async (): Promise<Array<number>> => {
+    const released = await collect({
+      cwd: repo.cwd,
+      published,
+      tags: await resolveTags(repo.cwd, published),
+      resolveVia: 'changesets',
+      includeDependents: false,
+      commitToPullRequest: pullRequestFromSubject(repo),
+    });
+    return [...released.keys()];
+  };
+
+  beforeEach(() => {
+    repo.write('.changeset/old-one.md', "---\n'fixture': patch\n---\n\nOld\n");
+    repo.commit('fix: old (#7)');
+    // More than one deepening of 50 commits away.
+    for (let index = 0; index < 110; index += 1) {
+      repo.git('commit', '--quiet', '--allow-empty', '--message', 'chore: unrelated (#8)');
+    }
+    rmSync(path.join(repo.cwd, '.changeset/old-one.md'));
+    repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.2' }));
+    repo.commit('chore: release');
+    repo.tag('v1.0.2');
+    repo = shallowClone(repo, 1);
+  });
+
+  it('deepens until it finds that commit, not the one the clone ends at', async () => {
+    expect(await shippedBy()).toEqual([7]);
+  });
+
+  it('credits nobody when it cannot deepen that far', async () => {
+    repo.git('fetch', '--quiet', '--deepen=50');
+    repo.git('remote', 'remove', 'origin');
+    await expect(shippedBy()).resolves.toEqual([]);
   });
 });
 

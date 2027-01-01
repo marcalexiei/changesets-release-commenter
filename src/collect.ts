@@ -5,7 +5,13 @@ import { parseChangesetFile } from '@changesets/parse';
 import { git, gitLines, gitOrNull, gitSucceeds } from './git.js';
 import type { PublishedPackage, ReleaseEntry, Released, ResolveVia } from './types.js';
 import { errorMessage } from './util.js';
-import { deletedChangesets, readManifest, resolveVersionShas } from './version-commits.js';
+import {
+  deletedChangesets,
+  isShallowBoundary,
+  parentOf,
+  readManifest,
+  resolveVersionShas,
+} from './version-commits.js';
 
 interface CollectOptions {
   cwd: string;
@@ -123,10 +129,21 @@ function addDependent(released: Released, pr: number, ref: string): void {
 async function commitThatAddedFile(cwd: string, ref: string, file: string): Promise<string | null> {
   // A prerelease's version commit moved it to `pre/`; the PR added it one folder up.
   const added = file.replace('.changeset/pre/', '.changeset/');
-  const sha = await gitOrNull(
-    ['log', '--diff-filter=A', '--max-count=1', '--format=%H', ref, '--', added],
-    cwd,
-  );
+  const args = ['log', '--diff-filter=A', '--max-count=1', '--format=%H', ref, '--', added];
+  let sha = await gitOrNull(args, cwd);
+  // The oldest commit of a shallow clone seems to add every file, so look again once it has a parent.
+  // oxlint-disable-next-line no-await-in-loop
+  while (sha !== null && sha !== '' && (await isShallowBoundary(cwd, sha))) {
+    // oxlint-disable-next-line no-await-in-loop
+    if ((await parentOf(cwd, sha)) === null) {
+      warning(
+        `${file}: the shallow history ends before the commit that added it. Use fetch-depth: 0.`,
+      );
+      return null;
+    }
+    // oxlint-disable-next-line no-await-in-loop
+    sha = await gitOrNull(args, cwd);
+  }
   return sha === '' ? null : sha;
 }
 
