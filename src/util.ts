@@ -40,7 +40,6 @@ function tagCandidates({ name, version }: PublishedPackage): [string, string] {
   return [`${name}@${version}`, `v${version}`];
 }
 
-/** The one of those the repository carries. */
 function releaseTag(pkg: PublishedPackage, tags: ReadonlySet<string>): string | undefined {
   return tagCandidates(pkg).find((candidate) => tags.has(candidate));
 }

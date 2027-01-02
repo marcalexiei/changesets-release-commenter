@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
 
-import { checkout, singlePackageBase } from '../test/fixtures/repos.js';
+import { gitFiles } from '../src/git.js';
 
-import { gitFiles } from './git.js';
+import { checkout, singlePackageBase } from './fixtures/repos.js';
 
 it('reads several files at once, leaving out one that does not exist', async () => {
   const repo = checkout(singlePackageBase());
