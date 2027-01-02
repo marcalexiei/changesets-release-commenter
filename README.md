@@ -77,7 +77,7 @@ jobs:
         with:
           fetch-depth: 0 # the action reads the history before the release commit
 
-      - uses: marcalexiei/changesets-release-commenter@05af9622283286a660465ac50f552b7f4151377e # v0.4.0
+      - uses: marcalexiei/changesets-release-commenter@f4a783faf4bdbd8d2a7ec985c78f6494b846f85d # v0.5.0
         with:
           published-packages: ${{ needs.release.outputs.publishedPackages }}
 ```
