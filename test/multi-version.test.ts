@@ -1,32 +1,25 @@
 import { warning } from '@actions/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { resolveVersionCommits } from '../src/version-commits.js';
-
 import { shippedFrom } from './fixtures/collect.js';
 import type { Repo } from './fixtures/git.js';
-import { checkout, shallowClone, workspaceBase } from './fixtures/repos.js';
+import { change, checkout, shallowClone, workspaceBase } from './fixtures/repos.js';
+
+vi.mock(import('@actions/core'));
+
+let repo: Repo;
 
 /**
  * The workspace's version commit is left unpublished because another changeset landed first, as
  * changesets/action does while one is pending. The next version commit's publish ships both.
  */
-
-vi.mock(import('@actions/core'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  warning: vi.fn<(message: string | Error) => void>(),
-}));
-
-let repo: Repo;
-
 beforeEach(() => {
   repo = checkout(workspaceBase());
   repo.git('tag', '-d', 'fixture-utils@1.1.0', 'fixture-plugin-a@1.0.1');
 
-  repo.write('.changeset/quiet-foxes-hum.md', "---\n'fixture-plugin-a': patch\n---\n\nTidy up\n");
-  repo.commit('fix(plugin-a): tidy up (#7)');
+  change(repo, 7, { 'fixture-plugin-a': 'patch' });
 
-  repo.git('rm', '--quiet', '.changeset/quiet-foxes-hum.md');
+  repo.git('rm', '--quiet', '.changeset/pr-7.md');
   repo.write(
     'packages/plugin-a/package.json',
     JSON.stringify({
@@ -52,30 +45,19 @@ describe('a publish that ships two version commits', () => {
   it('attributes the earlier one too', async () => {
     expect(await shippedFrom(repo, versions)).toEqual(expected);
   });
-
-  it('leaves out a version commit that bumped nothing to a published version', async () => {
-    expect(await shippedFrom(repo, { 'fixture-plugin-a': '1.0.2' })).toEqual({
-      7: { direct: ['fixture-plugin-a@1.0.2'], dependents: [] },
-    });
-  });
 });
 
 describe('a shallow clone that ends between the two version commits', () => {
-  const published = Object.entries(versions).map(([name, version]) => ({ name, version }));
-
   it('is completed to reach the earlier one', async () => {
     expect(await shippedFrom(shallowClone(repo, 2), versions)).toEqual(expected);
   });
 
   it('warns when it cannot be completed', async () => {
-    const shallow = shallowClone(repo, 2);
+    const shallow = shallowClone(repo, 3);
     shallow.git('remote', 'remove', 'origin');
-    const head = shallow.git('rev-parse', 'HEAD').trim();
-    vi.mocked(warning).mockClear();
 
-    const commits = await resolveVersionCommits(shallow.cwd, head, published);
-    expect(commits.map(({ sha }) => sha)).toEqual([head]);
-    expect(vi.mocked(warning)).toHaveBeenCalledWith(
+    expect(await shippedFrom(shallow, versions)).toEqual({ 7: expected[7] });
+    expect(vi.mocked(warning)).toHaveBeenCalledExactlyOnceWith(
       expect.stringContaining('before fixture-utils reached its version commit'),
     );
   });

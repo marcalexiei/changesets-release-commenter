@@ -1,7 +1,7 @@
 import { info, warning } from '@actions/core';
 
 import type { CommentOn, ReleaseEntry, Released } from './types.js';
-import { byNumber, errorMessage, leadingRefs, mergeEntry } from './util.js';
+import { byNumber, errorMessage, mergeEntry, splitRefs } from './util.js';
 
 interface CommentApi {
   listCommentBodies: (issue: number) => Promise<Array<string>>;
@@ -71,11 +71,7 @@ function alreadyCommented(
       .split(prefix)
       .slice(1)
       .some((rest) => {
-        const end = rest.indexOf(' -->');
-        if (end === -1) {
-          return false;
-        }
-        const refs = new Set(rest.slice(0, end).split(','));
+        const refs = new Set(rest.split(' -->', 1)[0]?.split(','));
         return leading.every((ref) => refs.has(ref));
       }),
   );
@@ -106,22 +102,22 @@ function renderList(options: RenderOptions, refs: ReadonlyArray<string>): string
 
 /** Dependents are listed apart, since merging them would overstate what changed in each. */
 function renderBody(options: RenderOptions, lead: string, entry: ReleaseEntry): string {
-  const dependents = [...entry.dependents];
-  const sections = [`${lead}\n\n${renderList(options, leadingRefs(entry))}`];
-  if (entry.direct.size > 0 && dependents.length > 0) {
+  const { leading, others } = splitRefs(entry);
+  const sections = [`${lead}\n\n${renderList(options, leading)}`];
+  if (others.length > 0) {
     const title = 'Also republished with this change:';
-    const list = renderList(options, dependents);
+    const list = renderList(options, others);
     sections.push(
-      dependents.length > MAX_OPEN_DEPENDENTS
+      others.length > MAX_OPEN_DEPENDENTS
         ? // GitHub renders the Markdown inside only after a blank line.
-          `<details>\n<summary>${title} ${String(dependents.length)} packages</summary>\n\n${list}\n\n</details>`
+          `<details>\n<summary>${title} ${String(others.length)} packages</summary>\n\n${list}\n\n</details>`
         : `${title}\n\n${list}`,
     );
   }
   if (options.footer) {
     sections.push(FOOTER);
   }
-  const marker = markerFor(options.markerId, [...entry.direct, ...dependents]);
+  const marker = markerFor(options.markerId, [...leading, ...others]);
   return `${sections.join('\n\n')}\n\n${marker}`;
 }
 
@@ -129,7 +125,7 @@ async function post(options: CommentOptions, request: PostRequest): Promise<Outc
   const { kind, number, entry } = request;
   try {
     const existing = await options.api.listCommentBodies(number);
-    if (alreadyCommented(existing, options.markerId, leadingRefs(entry))) {
+    if (alreadyCommented(existing, options.markerId, splitRefs(entry).leading)) {
       info(`  ${kind} #${number}: already commented, skipping`);
       return { kind, number, result: 'already-commented' };
     }
@@ -173,7 +169,7 @@ async function groupIssues(
   failures: Array<Outcome>,
 ): Promise<Map<number, IssueEntry>> {
   const issues = new Map<number, IssueEntry>();
-  for (const [pr, released] of options.released) {
+  for (const [pr, released] of byNumber(options.released)) {
     let closed: Array<{ number: number; repo: string }> = [];
     try {
       // oxlint-disable-next-line no-await-in-loop
@@ -218,10 +214,7 @@ async function commentOnIssues(options: CommentOptions): Promise<Array<Outcome>>
     info('Commenting on issues:');
   }
   for (const [issue, entry] of byNumber(issues)) {
-    const by = [...entry.prs]
-      .toSorted((one, two) => one - two)
-      .map((pr) => `#${pr}`)
-      .join(', ');
+    const by = [...entry.prs].map((pr) => `#${pr}`).join(', ');
     const lead = `🚀 Fixed by ${by}, released in:`;
     // oxlint-disable-next-line no-await-in-loop
     outcomes.push(await post(options, { kind: 'issue', number: issue, lead, entry }));

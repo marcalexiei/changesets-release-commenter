@@ -3,7 +3,7 @@ import { getAllTags, isRepoShallow } from '@changesets/git';
 
 import { gitFiles, gitLines } from './git.js';
 import type { PublishedPackage } from './types.js';
-import { tagCandidates } from './util.js';
+import { releaseTag } from './util.js';
 
 /** How far back from the tag to look for the version commits this publish shipped. */
 const VERSION_SEARCH_DEPTH = 300;
@@ -111,12 +111,12 @@ async function revertsVersions(cwd: string, sha: string): Promise<boolean> {
 interface VersionCommit {
   sha: string;
   /** The ones to credit from it: any it bumped on the way here, and on the newest any never found. */
-  packages: ReadonlySet<string>;
+  packages: ReadonlyArray<PublishedPackage>;
 }
 
 /** A published package, followed down its versions until one an earlier publish shipped. */
 interface Trail {
-  name: string;
+  pkg: PublishedPackage;
   /** What its release tags put before the version. */
   tagPrefix: string;
   /** The version whose commit to find next, undefined at the end. */
@@ -126,15 +126,13 @@ interface Trail {
   reachedTag: boolean;
 }
 
-/** The commits near `sha` that consumed changesets, newest first, read with two processes in all. */
+/** The commits near `sha` that consumed changesets, newest first. */
 async function consumingCommits(cwd: string, sha: string): Promise<Array<string>> {
-  const log = ['log', '--topo-order', '--full-history', '--no-merges', '--format=%H'];
-  const [near, consuming] = await Promise.all([
-    gitLines([...log, `--max-count=${String(VERSION_SEARCH_DEPTH)}`, sha], cwd),
-    gitLines([...log, '--no-renames', '--diff-filter=D', sha, '--', ...CHANGESET_FILES], cwd),
-  ]);
-  const within = new Set(near);
-  return consuming.filter((commit) => within.has(commit));
+  const max = `--max-count=${String(VERSION_SEARCH_DEPTH)}`;
+  const near = await gitLines(['rev-list', '--topo-order', '--no-merges', max, sha], cwd);
+  // Listing the near commits first keeps git from reading the whole history for the paths.
+  const log = ['log', '--no-walk=unsorted', '--no-renames', '--diff-filter=D', '--format=%H'];
+  return gitLines([...log, ...near, '--', ...CHANGESET_FILES], cwd);
 }
 
 /**
@@ -148,9 +146,9 @@ async function resolveVersionCommits(
 ): Promise<Array<VersionCommit>> {
   const tags = await getAllTags(cwd);
   const trails = published.map((pkg): Trail => {
-    const tag = tagCandidates(pkg).find((candidate) => tags.has(candidate));
+    const tag = releaseTag(pkg, tags);
     return {
-      name: pkg.name,
+      pkg,
       tagPrefix: tag?.slice(0, -pkg.version.length) ?? `${pkg.name}@`,
       next: pkg.version,
       commits: [],
@@ -165,7 +163,7 @@ async function resolveVersionCommits(
     // oxlint-disable-next-line no-await-in-loop
     const bumps = await versionBumps(cwd, sha);
     for (const trail of trails) {
-      const bump = bumps.get(trail.name);
+      const bump = bumps.get(trail.pkg.name);
       if (bump !== undefined && bump.to === trail.next) {
         trail.commits.push(sha);
         trail.reachedTag = bump.from !== undefined && tags.has(`${trail.tagPrefix}${bump.from}`);
@@ -174,7 +172,9 @@ async function resolveVersionCommits(
     }
   }
 
-  const unexplained = trails.filter((trail) => trail.commits.length === 0).map(({ name }) => name);
+  const unexplained = trails
+    .filter((trail) => trail.commits.length === 0)
+    .map(({ pkg }) => pkg.name);
   if (unexplained.length > 0 && (await isRepoShallow({ cwd }))) {
     warning(
       `The shallow history ends before ${unexplained.join(', ')} reached its version commit, ` +
@@ -194,13 +194,11 @@ async function resolveVersionCommits(
   }
   return [newest, ...older].map((sha) => ({
     sha,
-    packages: new Set(
-      trails
-        .filter(({ commits: own }) => (own.length === 0 ? sha === newest : own.includes(sha)))
-        .map(({ name }) => name),
-    ),
+    packages: trails
+      .filter(({ commits: own }) => (own.length === 0 ? sha === newest : own.includes(sha)))
+      .map(({ pkg }) => pkg),
   }));
 }
 
 export { consumedChangesets, isLower, resolveVersionCommits, revertsVersions, versionBumps };
-export type { VersionCommit };
+export type { Bump, VersionCommit };

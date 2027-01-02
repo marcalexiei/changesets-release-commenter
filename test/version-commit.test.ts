@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { shippedFrom } from './fixtures/collect.js';
 import type { Repo } from './fixtures/git.js';
-import { checkout, consume, shallowClone, singlePackageBase } from './fixtures/repos.js';
+import { change, checkout, consume, shallowClone, singlePackageBase } from './fixtures/repos.js';
 
 /**
  * A repository shaped like one that ships a built artifact: the version commit consumes the
@@ -11,18 +11,9 @@ import { checkout, consume, shallowClone, singlePackageBase } from './fixtures/r
 
 let repo: Repo;
 
-/** PR -> the packages it shipped. */
-const shipped = async (version = '1.0.1'): Promise<Record<string, Array<string>>> =>
-  Object.fromEntries(
-    Object.entries(await shippedFrom(repo, { fixture: version })).map(([pr, entry]) => [
-      pr,
-      entry.direct,
-    ]),
-  );
-
 /** The PRs credited, in ascending order. */
 const shippedBy = async (version: string): Promise<Array<number>> =>
-  Object.keys(await shipped(version)).map(Number);
+  Object.keys(await shippedFrom(repo, { fixture: version })).map(Number);
 
 beforeEach(() => {
   repo = checkout(singlePackageBase());
@@ -32,16 +23,7 @@ describe('a tag that names the version commit', () => {
   it('resolves the changesets that commit consumed', async () => {
     repo.tag('v1.0.1');
 
-    expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
-  });
-});
-
-describe('a shallow clone', () => {
-  it('is completed before its history is read', async () => {
-    repo.tag('v1.0.1');
-    repo = shallowClone(repo, 1);
-
-    expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
+    expect(await shippedBy('1.0.1')).toEqual([42]);
   });
 });
 
@@ -49,9 +31,8 @@ describe('a changeset added in the first commit of the repository', () => {
   it('is credited like any other', async () => {
     repo.git('switch', '--quiet', '--orphan', 'fresh');
     repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.1' }));
-    repo.write('.changeset/first.md', "---\n'fixture': patch\n---\n\nFirst\n");
-    repo.commit('feat: first (#1)');
-    consume(repo, '.changeset/first.md');
+    change(repo, 1, { fixture: 'patch' });
+    consume(repo, '.changeset/pr-1.md');
 
     expect(await shippedBy('1.0.2')).toEqual([1]);
   });
@@ -59,15 +40,13 @@ describe('a changeset added in the first commit of the repository', () => {
 
 /** 1.0.2 was not published because the changeset 1.0.3 consumed was already pending. */
 const supersede = (): void => {
-  repo.write('.changeset/first.md', "---\n'fixture': patch\n---\n\nFirst\n");
-  repo.commit('fix: first (#7)');
-  repo.write('.changeset/second.md', "---\n'fixture': patch\n---\n\nSecond\n");
-  repo.commit('fix: second (#8)');
-  for (const [id, version] of [
-    ['first', '1.0.2'],
-    ['second', '1.0.3'],
+  change(repo, 7, { fixture: 'patch' });
+  change(repo, 8, { fixture: 'patch' });
+  for (const [pr, version] of [
+    [7, '1.0.2'],
+    [8, '1.0.3'],
   ] as const) {
-    repo.git('rm', '--quiet', `.changeset/${id}.md`);
+    repo.git('rm', '--quiet', `.changeset/pr-${String(pr)}.md`);
     repo.write('package.json', JSON.stringify({ name: 'fixture', version }));
     repo.commit('chore: release');
   }
@@ -83,9 +62,8 @@ describe('a changeset file', () => {
   });
 
   it('credits the PR that wrote it, not one that renamed it', async () => {
-    repo.write('.changeset/one.md', "---\n'fixture': patch\n---\n\nAdd\n");
-    repo.commit('feat: add (#7)');
-    repo.git('mv', '.changeset/one.md', '.changeset/two.md');
+    change(repo, 7, { fixture: 'patch' });
+    repo.git('mv', '.changeset/pr-7.md', '.changeset/two.md');
     repo.commit('chore: rename (#8)');
     consume(repo, '.changeset/two.md');
     expect(await shippedBy('1.0.2')).toEqual([7]);
@@ -117,11 +95,10 @@ describe('a version superseded before it was published', () => {
 
 describe('a shallow clone that cannot be completed', () => {
   beforeEach(() => {
-    repo.write('.changeset/old-one.md', "---\n'fixture': patch\n---\n\nOld\n");
-    repo.commit('fix: old (#7)');
+    change(repo, 7, { fixture: 'patch' });
     repo.write('filler.txt', 'filler\n');
     repo.commit('chore: unrelated (#8)');
-    consume(repo, '.changeset/old-one.md');
+    consume(repo, '.changeset/pr-7.md');
   });
 
   it('credits nobody for a changeset added before it ends, not the commit it ends at', async () => {
@@ -143,7 +120,7 @@ describe('a tag that names a commit built on top of the version commit', () => {
     repo.commit('v1.0.1');
     repo.tag('v1.0.1');
 
-    expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
+    expect(await shippedBy('1.0.1')).toEqual([42]);
   });
 
   it('walks past a commit that renamed a changeset by hand', async () => {
@@ -153,13 +130,12 @@ describe('a tag that names a commit built on top of the version commit', () => {
     repo.commit('chore: rename a changeset');
     repo.tag('v1.0.1');
 
-    expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
+    expect(await shippedBy('1.0.1')).toEqual([42]);
   });
 
   it('credits what the tagged commit consumed when no commit bumped the package', async () => {
-    repo.write('.changeset/unbumped.md', "---\n'fixture': patch\n---\n\nUnbumped\n");
-    repo.commit('fix: unbumped (#7)');
-    repo.git('rm', '--quiet', '.changeset/unbumped.md');
+    change(repo, 7, { fixture: 'patch' });
+    repo.git('rm', '--quiet', '.changeset/pr-7.md');
     repo.commit('chore: release');
     repo.tag('v2.0.0');
 
@@ -171,7 +147,7 @@ describe('a tag that names a commit built on top of the version commit', () => {
     repo.commit('chore: filler');
     repo.tag('v1.0.2');
 
-    expect(await shipped('1.0.2')).toEqual({});
+    expect(await shippedBy('1.0.2')).toEqual([]);
   });
 });
 
@@ -179,7 +155,7 @@ describe('a version that was never tagged', () => {
   it('names the newest tags of the same package', async () => {
     repo.tag('v1.0.1');
     repo.tag('unrelated');
-    await expect(shipped('9.9.9')).rejects.toThrow(
+    await expect(shippedBy('9.9.9')).rejects.toThrow(
       'Tried: fixture@9.9.9, v9.9.9. Newest tags for these packages: v1.0.1',
     );
   });

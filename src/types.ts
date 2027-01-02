@@ -3,7 +3,7 @@ interface PublishedPackage {
   version: string;
 }
 
-/** What one PR shipped: the packages its changeset named, and those bumped because of it. */
+/** What one PR shipped. */
 interface ReleaseEntry {
   /** Packages the PR's changeset named directly. */
   direct: Set<string>;

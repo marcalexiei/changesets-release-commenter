@@ -2,12 +2,9 @@ import { warning } from '@actions/core';
 import { expect, it, vi } from 'vitest';
 
 import { shippedFrom } from './fixtures/collect.js';
-import { checkout, consume, singlePackageBase } from './fixtures/repos.js';
+import { change, checkout, consume, singlePackageBase } from './fixtures/repos.js';
 
-vi.mock(import('@actions/core'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  warning: vi.fn<(message: string | Error) => void>(),
-}));
+vi.mock(import('@actions/core'));
 
 it('reads a changeset with metadata, and skips an unreadable one with a warning', async () => {
   const repo = checkout(singlePackageBase());
@@ -35,9 +32,8 @@ it('reads the changesets after one that is not UTF-8', async () => {
     Buffer.from("---\n'fixture': patch\n---\n\nÀéîõü\n", 'latin1'),
   );
   repo.commit('fix: latin (#7)');
-  repo.write('.changeset/b-plain.md', "---\n'fixture': patch\n---\n\nPlain\n");
-  repo.commit('fix: plain (#8)');
-  consume(repo, '.changeset/a-latin.md', '.changeset/b-plain.md');
+  change(repo, 8, { fixture: 'patch' });
+  consume(repo, '.changeset/a-latin.md', '.changeset/pr-8.md');
 
   expect(Object.keys(await shippedFrom(repo, { fixture: '1.0.2' }))).toEqual(['7', '8']);
 });

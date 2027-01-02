@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import { shippedFrom } from './fixtures/collect.js';
 import type { Repo } from './fixtures/git.js';
-import { checkout, singlePackageBase, workspaceBase } from './fixtures/repos.js';
+import { change, checkout, singlePackageBase, workspaceBase } from './fixtures/repos.js';
 
 /** Versioned by the real CLI, since where it leaves a prerelease's changesets is its own detail. */
 
@@ -32,12 +32,10 @@ beforeAll(() => {
   changeset(repo, 'pre', 'enter', 'next');
   repo.commit('chore: enter prerelease mode');
 
-  repo.write('.changeset/one-fox.md', "---\n'fixture': minor\n---\n\nA feature\n");
-  repo.commit('feat: a feature (#8)');
+  change(repo, 8, { fixture: 'minor' });
   release('1.1.0-next.0');
 
-  repo.write('.changeset/two-owls.md', "---\n'fixture': patch\n---\n\nA fix\n");
-  repo.commit('fix: a fix (#9)');
+  change(repo, 9, { fixture: 'patch' });
   release('1.1.0-next.1');
 
   changeset(repo, 'pre', 'exit');
@@ -68,8 +66,8 @@ it('credits the dependents a real release bumped', async () => {
     '.changeset/config.json',
     JSON.stringify({ changelog: false, baseBranch: 'main' }),
   );
-  workspace.write('.changeset/red-ants.md', "---\n'fixture-utils': minor\n---\n\nAnother helper\n");
-  workspace.commit('feat(utils): another helper (#7)');
+  workspace.commit('chore: add changesets');
+  change(workspace, 7, { 'fixture-utils': 'minor' });
   changeset(workspace, 'version');
   workspace.commit('chore: release');
   workspace.tag('fixture-utils@1.2.0');

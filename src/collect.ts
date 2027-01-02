@@ -2,16 +2,16 @@ import { info, warning } from '@actions/core';
 import { getAllTags, isRepoShallow } from '@changesets/git';
 import { parseChangesetFile } from '@changesets/parse';
 
-import { gitFiles, gitLines, gitOrNull } from './git.js';
+import { gitFiles, gitLines, gitSucceeds } from './git.js';
 import type { PublishedPackage, Released } from './types.js';
-import { errorMessage, mergeEntry, tagCandidates } from './util.js';
+import { errorMessage, mergeEntry, releaseTag, tagCandidates } from './util.js';
 import {
   consumedChangesets,
   resolveVersionCommits,
   revertsVersions,
   versionBumps,
 } from './version-commits.js';
-import type { VersionCommit } from './version-commits.js';
+import type { Bump, VersionCommit } from './version-commits.js';
 
 interface CollectOptions {
   cwd: string;
@@ -31,12 +31,12 @@ async function resolveTags(
 ): Promise<Map<string, string>> {
   // changesets/action pushes the release tags; they are not necessarily in the local clone.
   const unshallow = (await isRepoShallow({ cwd })) ? ['--unshallow'] : [];
-  await gitOrNull(['fetch', '--tags', '--quiet', ...unshallow], cwd);
+  await gitSucceeds(['fetch', '--tags', '--quiet', ...unshallow], cwd);
   const tags = await getAllTags(cwd);
 
   const resolved = new Map<string, string>();
   for (const pkg of published) {
-    const tag = tagCandidates(pkg).find((candidate) => tags.has(candidate));
+    const tag = releaseTag(pkg, tags);
     if (tag !== undefined) {
       resolved.set(`${pkg.name}@${pkg.version}`, tag);
     }
@@ -148,7 +148,7 @@ async function changesetPullRequest(
 /** The bumped ones of `names`, and every package bumped because of them, however far down. */
 function withDependents(
   names: ReadonlyArray<string>,
-  bumps: Awaited<ReturnType<typeof versionBumps>>,
+  bumps: ReadonlyMap<string, Bump>,
 ): ReadonlySet<string> {
   const reached = new Set(names.filter((name) => bumps.has(name)));
   // The loop also visits what it adds.
@@ -168,12 +168,8 @@ async function collectVersion(
   { sha, packages }: VersionCommit,
   released: Released,
 ): Promise<void> {
-  const { cwd, includeDependents, published } = options;
-  const refs = new Map(
-    published
-      .filter(({ name }) => packages.has(name))
-      .map(({ name, version }) => [name, `${name}@${version}`]),
-  );
+  const { cwd, includeDependents } = options;
+  const refs = new Map(packages.map(({ name, version }) => [name, `${name}@${version}`]));
   const parent = `${sha}~1`;
   const consumed = await consumedChangesets(cwd, sha);
   const contents = await gitFiles(
@@ -210,7 +206,7 @@ async function collect(options: CollectOptions): Promise<Released> {
   const { cwd, published, tags } = options;
   const releaseSha = await resolveReleaseSha(cwd, published, tags);
 
-  if ((await gitOrNull(['cat-file', '-e', `${releaseSha}~1`], cwd)) === null) {
+  if (!(await gitSucceeds(['cat-file', '-e', `${releaseSha}~1`], cwd))) {
     if (await isRepoShallow({ cwd })) {
       throw new Error(`${releaseSha}~1 is unreachable. Use fetch-depth: 0.`);
     }

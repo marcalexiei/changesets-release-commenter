@@ -17,7 +17,7 @@ import type { CommentApi } from './comment.js';
 import { parseCommentOn, parsePublished } from './inputs.js';
 import { mergedPullRequest } from './pull-request.js';
 import { renderSummary } from './summary.js';
-import { byNumber, errorMessage, leadingRefs, serializeReleased } from './util.js';
+import { byNumber, errorMessage, serializeReleased, splitRefs } from './util.js';
 
 /** Wait out a rate limit twice before giving up, so a large release does not fail on one. */
 // oxlint-disable-next-line max-params -- the throttling plugin's handler signature
@@ -69,11 +69,9 @@ async function run(): Promise<void> {
   if (released.size > 0) {
     info('resolved:');
     for (const [pr, entry] of byNumber(released)) {
-      const extra =
-        entry.direct.size === 0 || entry.dependents.size === 0
-          ? ''
-          : ` (+${String(entry.dependents.size)} dependent)`;
-      info(`  PR #${pr} -> ${leadingRefs(entry).toSorted().join(', ')}${extra}`);
+      const { leading, others } = splitRefs(entry);
+      const extra = others.length === 0 ? '' : ` (+${String(others.length)} dependent)`;
+      info(`  PR #${pr} -> ${leading.toSorted().join(', ')}${extra}`);
     }
   }
 

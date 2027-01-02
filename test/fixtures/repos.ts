@@ -28,20 +28,16 @@ function base(name: string, populate: (repo: Repo) => void): string {
   return cwd;
 }
 
-let copies = 0;
-
 /** A working copy of a base, free to commit and tag without disturbing the original. */
 function checkout(baseCwd: string): Repo {
-  copies += 1;
-  const cwd = path.join(root, `copy-${String(copies)}`);
+  const cwd = mkdtempSync(path.join(root, 'copy-'));
   cpSync(baseCwd, cwd, { recursive: true });
   return openRepo(cwd);
 }
 
 /** A `--depth` clone of a fixture, as `actions/checkout` makes by default. */
 function shallowClone(origin: Repo, depth: number): Repo {
-  copies += 1;
-  const cwd = path.join(root, `shallow-${String(copies)}`);
+  const cwd = mkdtempSync(path.join(root, 'shallow-'));
   origin.git('clone', '--quiet', `--depth=${String(depth)}`, `file://${origin.cwd}`, cwd);
   return openRepo(cwd);
 }
@@ -66,6 +62,16 @@ function singlePackageBase(): string {
     repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.1' }));
     repo.commit('chore: release');
   });
+}
+
+/** A PR whose changeset, `.changeset/pr-<pr>.md`, gives each package its bump. */
+function change(repo: Repo, pr: number, bumps: Record<string, string>): void {
+  const lines = Object.entries(bumps).map(([name, bump]) => `'${name}': ${bump}\n`);
+  repo.write(
+    `.changeset/pr-${String(pr)}.md`,
+    `---\n${lines.join('')}---\n\nChange ${String(pr)}\n`,
+  );
+  repo.commit(`fix: change (#${String(pr)})`);
 }
 
 /** Releases the single package as 1.0.2, consuming `files`. */
@@ -130,4 +136,4 @@ function workspaceBase(): string {
   });
 }
 
-export { checkout, consume, shallowClone, singlePackageBase, workspaceBase };
+export { change, checkout, consume, shallowClone, singlePackageBase, workspaceBase };

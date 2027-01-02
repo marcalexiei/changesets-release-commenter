@@ -1,7 +1,7 @@
 import { getExecOutput } from '@actions/exec';
 
-/** Run git and return trimmed stdout, throwing on a non-zero exit. */
-async function git(args: ReadonlyArray<string>, cwd: string): Promise<string> {
+/** The non-empty lines git prints, throwing on a non-zero exit. */
+async function gitLines(args: ReadonlyArray<string>, cwd: string): Promise<Array<string>> {
   // Without quotepath off, a non-ASCII path comes back quoted and escaped, naming no file.
   const { exitCode, stdout, stderr } = await getExecOutput(
     'git',
@@ -11,12 +11,6 @@ async function git(args: ReadonlyArray<string>, cwd: string): Promise<string> {
   if (exitCode !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${stderr.trim()}`);
   }
-  return stdout.trim();
-}
-
-/** Same, split into non-empty lines — for listings like `diff --name-only`. */
-async function gitLines(args: ReadonlyArray<string>, cwd: string): Promise<Array<string>> {
-  const stdout = await git(args, cwd);
   return stdout.split('\n').filter((line) => line !== '');
 }
 
@@ -54,13 +48,14 @@ async function gitFiles(specs: ReadonlyArray<string>, cwd: string): Promise<Map<
   return files;
 }
 
-/** Same, but `null` instead of throwing — for lookups that are allowed to miss. */
-async function gitOrNull(args: ReadonlyArray<string>, cwd: string): Promise<string | null> {
+/** Whether git exits zero, for commands that are allowed to fail. */
+async function gitSucceeds(args: ReadonlyArray<string>, cwd: string): Promise<boolean> {
   try {
-    return await git(args, cwd);
+    await gitLines(args, cwd);
+    return true;
   } catch {
-    return null;
+    return false;
   }
 }
 
-export { gitFiles, gitLines, gitOrNull };
+export { gitFiles, gitLines, gitSucceeds };

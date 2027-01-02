@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { shippedFrom } from './fixtures/collect.js';
 import type { Repo } from './fixtures/git.js';
-import { checkout, workspaceBase } from './fixtures/repos.js';
+import { change, checkout, workspaceBase } from './fixtures/repos.js';
 
 /** Version commits and changesets that are not simply this publish's own. */
 
@@ -10,12 +10,6 @@ let repo: Repo;
 
 const setVersion = (name: string, version: string, dependencies?: Record<string, string>): void => {
   repo.write(`packages/${name}/package.json`, JSON.stringify({ name, version, dependencies }));
-};
-
-/** A PR whose changeset names one package. */
-const change = (pr: number, name: string): void => {
-  repo.write(`.changeset/pr-${String(pr)}.md`, `---\n'${name}': patch\n---\n\nChange ${name}\n`);
-  repo.commit(`fix: change ${name} (#${String(pr)})`);
 };
 
 /** A version commit consuming those PRs' changesets. */
@@ -37,22 +31,29 @@ const direct = (...refs: Array<string>): { direct: Array<string>; dependents: Ar
   dependents: [],
 });
 
-beforeEach(() => {
+let packagesBase: string;
+
+beforeAll(() => {
   repo = checkout(workspaceBase());
   setVersion('app', '1.0.0');
   setVersion('lib', '1.0.0');
   repo.commit('chore: add packages');
   repo.tag('app@1.0.0');
   repo.tag('lib@1.0.0');
+  packagesBase = repo.cwd;
+});
+
+beforeEach(() => {
+  repo = checkout(packagesBase);
 });
 
 describe('a version commit between the one published and its tag', () => {
   it('is passed over when it bumped only a package that is not published', async () => {
     setVersion('docs', '1.0.0');
     repo.commit('chore: add a private package');
-    change(11, 'app');
+    change(repo, 11, { app: 'patch' });
     release([11], { app: '1.0.1' });
-    change(12, 'docs');
+    change(repo, 12, { docs: 'patch' });
     release([12], { docs: '1.0.1' });
     repo.tag('app@1.0.1');
 
@@ -60,9 +61,9 @@ describe('a version commit between the one published and its tag', () => {
   });
 
   it('is passed over when it went out while the other failed to publish', async () => {
-    change(11, 'app');
+    change(repo, 11, { app: 'patch' });
     release([11], { app: '1.0.1' });
-    change(12, 'lib');
+    change(repo, 12, { lib: 'patch' });
     release([12], { lib: '1.0.1' });
     repo.tag('lib@1.0.1');
     repo.write('ci.txt', 'fixed');
@@ -75,11 +76,11 @@ describe('a version commit between the one published and its tag', () => {
 
 describe('a version commit that was published in part', () => {
   it('credits only the package that had not gone out yet', async () => {
-    change(11, 'app');
-    change(12, 'lib');
+    change(repo, 11, { app: 'patch' });
+    change(repo, 12, { lib: 'patch' });
     release([11, 12], { app: '1.0.1', lib: '1.0.1' });
     repo.tag('lib@1.0.1');
-    change(13, 'lib');
+    change(repo, 13, { lib: 'patch' });
     release([13], { lib: '1.0.2' });
     repo.tag('app@1.0.1');
     repo.tag('lib@1.0.2');
@@ -94,9 +95,9 @@ describe('a version commit that was published in part', () => {
 describe('a `v<version>` tag from before the repository was a workspace', () => {
   it('does not make a superseded version look released', async () => {
     repo.tag('v1.0.1');
-    change(11, 'app');
+    change(repo, 11, { app: 'patch' });
     release([11], { app: '1.0.1' });
-    change(12, 'app');
+    change(repo, 12, { app: 'patch' });
     release([12], { app: '1.0.2' });
     repo.tag('app@1.0.2');
 
@@ -109,10 +110,10 @@ describe('a `v<version>` tag from before the repository was a workspace', () => 
 
 describe('a repository that moved from `<name>@<version>` tags to `v<version>`', () => {
   it('does not credit the previous release again', async () => {
-    change(11, 'app');
+    change(repo, 11, { app: 'patch' });
     release([11], { app: '1.0.1' });
     repo.tag('v1.0.1');
-    change(12, 'app');
+    change(repo, 12, { app: 'patch' });
     release([12], { app: '1.0.2' });
     repo.tag('v1.0.2');
 
@@ -122,12 +123,12 @@ describe('a repository that moved from `<name>@<version>` tags to `v<version>`',
 
 describe('a version commit that was reverted before it was published', () => {
   it('credits the PRs that wrote the changesets, not the revert that put them back', async () => {
-    change(11, 'app');
-    change(12, 'app');
+    change(repo, 11, { app: 'patch' });
+    change(repo, 12, { app: 'patch' });
     release([11, 12], { app: '1.0.1' });
     repo.git('revert', '--no-commit', 'HEAD');
     repo.commit('revert: release (#50)');
-    change(13, 'app');
+    change(repo, 13, { app: 'patch' });
     release([11, 12, 13], { app: '1.0.1' });
     repo.tag('app@1.0.1');
 
@@ -141,9 +142,8 @@ describe('a version commit that was reverted before it was published', () => {
 
 describe('a changeset that gives a package the `none` bump', () => {
   it('is not credited with that package, even when another changeset released it', async () => {
-    change(11, 'app');
-    repo.write('.changeset/pr-12.md', "---\n'app': none\n'lib': patch\n---\n\nChange lib\n");
-    repo.commit('fix: change lib (#12)');
+    change(repo, 11, { app: 'patch' });
+    change(repo, 12, { app: 'none', lib: 'patch' });
     release([11, 12], { app: '1.0.1', lib: '1.0.1' });
     repo.tag('app@1.0.1');
     repo.tag('lib@1.0.1');
@@ -159,8 +159,8 @@ describe('a changeset that gives a package the `none` bump', () => {
 const releaseBoth = (before: string, after: string): void => {
   setVersion('app', '1.0.0', { lib: before });
   repo.commit('chore: depend on lib');
-  change(11, 'app');
-  change(12, 'lib');
+  change(repo, 11, { app: 'patch' });
+  change(repo, 12, { lib: 'patch' });
   setVersion('app', '1.0.1', { lib: after });
   release([11, 12], { lib: '1.0.1' });
   repo.tag('app@1.0.1');
@@ -195,7 +195,7 @@ const releaseChain = (appRange: string): void => {
   setVersion('app', '1.0.0', { mid: '^1.0.0' });
   repo.commit('chore: depend on each other');
   repo.tag('mid@1.0.0');
-  change(11, 'lib');
+  change(repo, 11, { lib: 'patch' });
   setVersion('lib', '1.0.1', { app: 'workspace:^' });
   setVersion('mid', '1.0.1', { lib: '^1.0.1' });
   setVersion('app', '1.0.1', { mid: appRange });
@@ -231,7 +231,7 @@ describe('a package that depends on a changed one through another', () => {
 describe('a release versioned on another branch', () => {
   it('is followed through the merge that brought it in', async () => {
     repo.git('switch', '--quiet', '--create', 'develop');
-    change(11, 'app');
+    change(repo, 11, { app: 'patch' });
     release([11], { app: '1.0.1' });
     repo.git('switch', '--quiet', 'main');
     repo.git('merge', '--quiet', '--no-ff', '--message', 'Merge develop (#50)', 'develop');
@@ -243,13 +243,13 @@ describe('a release versioned on another branch', () => {
 
 describe('a package whose bump is in no version commit', () => {
   it('is not credited from an earlier version commit another package ships', async () => {
-    change(11, 'app');
-    change(12, 'lib');
+    change(repo, 11, { app: 'patch' });
+    change(repo, 12, { lib: 'patch' });
     release([11, 12], { app: '1.0.1', lib: '1.0.1' });
     repo.tag('app@1.0.1');
     setVersion('app', '2.0.0');
     repo.commit('chore: bump app by hand');
-    change(13, 'lib');
+    change(repo, 13, { lib: 'patch' });
     release([13], { lib: '1.0.2' });
     repo.tag('app@2.0.0');
     repo.tag('lib@1.0.2');
