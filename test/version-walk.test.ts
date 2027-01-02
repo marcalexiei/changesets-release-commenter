@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { shippedFrom } from './fixtures/collect.js';
@@ -188,6 +190,26 @@ describe('a package released next to one it depends on', () => {
   });
 });
 
+describe('a package that lists a changed one in two dependency fields', () => {
+  it('is its dependent when either range changed', async () => {
+    const setApp = (version: string, lib: string): void => {
+      const fields = { dependencies: { lib }, peerDependencies: { lib: '*' } };
+      repo.write('packages/app/package.json', JSON.stringify({ name: 'app', version, ...fields }));
+    };
+    setApp('1.0.0', '^1.0.0');
+    repo.commit('chore: depend on lib');
+    change(repo, 11, { lib: 'patch' });
+    setApp('1.0.1', '^1.0.1');
+    release([11], { lib: '1.0.1' });
+    repo.tag('app@1.0.1');
+    repo.tag('lib@1.0.1');
+
+    expect(await shipped({ app: '1.0.1', lib: '1.0.1' })).toEqual({
+      11: { direct: ['lib@1.0.1'], dependents: ['app@1.0.1'] },
+    });
+  });
+});
+
 /** app -> mid -> lib -> app, where a PR changes only lib. */
 const releaseChain = (appRange: string): void => {
   setVersion('lib', '1.0.0', { app: 'workspace:^' });
@@ -235,6 +257,23 @@ describe('a release versioned on another branch', () => {
     release([11], { app: '1.0.1' });
     repo.git('switch', '--quiet', 'main');
     repo.git('merge', '--quiet', '--no-ff', '--message', 'Merge develop (#50)', 'develop');
+    repo.tag('app@1.0.1');
+
+    expect(await shipped({ app: '1.0.1' })).toEqual({ 11: direct('app@1.0.1') });
+  });
+});
+
+describe('a large branch merged between the version commit and its tag', () => {
+  it('does not hide the version commit', async () => {
+    change(repo, 11, { app: 'patch' });
+    release([11], { app: '1.0.1' });
+    const commits = Array.from(
+      { length: 400 },
+      (_, index) =>
+        `commit refs/heads/large\ncommitter Test <test@example.com> ${String(index)} +0000\ndata 0\n${index === 0 ? 'from refs/heads/main^0\n' : ''}\n`,
+    );
+    execFileSync('git', ['fast-import', '--quiet'], { cwd: repo.cwd, input: commits.join('') });
+    repo.git('merge', '--quiet', '--no-ff', '--message', 'Merge large (#50)', 'large');
     repo.tag('app@1.0.1');
 
     expect(await shipped({ app: '1.0.1' })).toEqual({ 11: direct('app@1.0.1') });

@@ -58,7 +58,7 @@ describe('a shallow clone that ends between the two version commits', () => {
 
     expect(await shippedFrom(shallow, versions)).toEqual({ 7: expected[7] });
     expect(vi.mocked(warning)).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining('before fixture-utils reached its version commit'),
+      expect.stringContaining('ends before every version of fixture-utils, fixture-plugin-a'),
     );
   });
 });

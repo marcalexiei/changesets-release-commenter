@@ -5,13 +5,15 @@ import { gitFiles, gitLines } from './git.js';
 import type { PublishedPackage } from './types.js';
 import { releaseTag } from './util.js';
 
-/** How far back from the tag to look for the version commits this publish shipped. */
-const VERSION_SEARCH_DEPTH = 300;
+/** How many commits that consumed changesets to look at, for a package that reaches no earlier tag. */
+const MAX_CONSUMING_COMMITS = 100;
 
 const CHANGESET_FILES = ['.changeset/*.md', ':!*/README.md'];
 
+type Json = Record<string, unknown>;
+
 /** A JSON file's top-level fields, none when it is missing or unparseable. */
-function readJson(raw = '{}'): Record<string, unknown> {
+function readJson(raw = '{}'): Json {
   try {
     const parsed: unknown = JSON.parse(raw);
     return typeof parsed === 'object' && parsed !== null ? { ...parsed } : {};
@@ -48,24 +50,17 @@ interface Bump {
   updated: ReadonlySet<string>;
 }
 
-type Json = ReturnType<typeof readJson>;
-
-/** dependency -> range, leaving out the development ones, which publishing does not pass on. */
-function dependencyRanges(manifest: Json): Map<string, unknown> {
-  const { dependencies, peerDependencies, optionalDependencies } = manifest;
-  return new Map(
-    [dependencies, peerDependencies, optionalDependencies].flatMap((ranges) =>
-      Object.entries(ranges ?? {}),
-    ),
-  );
-}
+/** Without the development ones, which publishing does not pass on. */
+const DEPENDENCY_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'];
 
 /** The dependencies whose range changed, or is a bare `workspace:` one, filled in when publishing. */
 function updatedDependencies(before: Json, after: Json): ReadonlySet<string> {
-  const old = dependencyRanges(before);
-  const updated = [...dependencyRanges(after)].filter(
-    ([name, range]) => range !== old.get(name) || /^workspace:[*^~]$/u.test(String(range)),
-  );
+  const updated = DEPENDENCY_FIELDS.flatMap((field) => {
+    const old = new Map<string, unknown>(Object.entries(before[field] ?? {}));
+    return Object.entries(after[field] ?? {}).filter(
+      ([name, range]) => range !== old.get(name) || /^workspace:[*^~]$/u.test(String(range)),
+    );
+  });
   return new Set(updated.map(([name]) => name));
 }
 
@@ -126,13 +121,12 @@ interface Trail {
   reachedTag: boolean;
 }
 
-/** The commits near `sha` that consumed changesets, newest first. */
+/** The commits up to `sha` that consumed changesets, newest first. */
 async function consumingCommits(cwd: string, sha: string): Promise<Array<string>> {
-  const max = `--max-count=${String(VERSION_SEARCH_DEPTH)}`;
-  const near = await gitLines(['rev-list', '--topo-order', '--no-merges', max, sha], cwd);
-  // Listing the near commits first keeps git from reading the whole history for the paths.
-  const log = ['log', '--no-walk=unsorted', '--no-renames', '--diff-filter=D', '--format=%H'];
-  return gitLines([...log, ...near, '--', ...CHANGESET_FILES], cwd);
+  const order = ['--topo-order', '--full-history', '--no-merges'];
+  const max = `--max-count=${String(MAX_CONSUMING_COMMITS)}`;
+  const removals = ['--no-renames', '--diff-filter=D', '--format=%H'];
+  return gitLines(['log', ...order, max, ...removals, sha, '--', ...CHANGESET_FILES], cwd);
 }
 
 /**
@@ -172,13 +166,11 @@ async function resolveVersionCommits(
     }
   }
 
-  const unexplained = trails
-    .filter((trail) => trail.commits.length === 0)
-    .map(({ pkg }) => pkg.name);
-  if (unexplained.length > 0 && (await isRepoShallow({ cwd }))) {
+  const unfinished = trails.filter(({ next }) => next !== undefined).map(({ pkg }) => pkg.name);
+  if (unfinished.length > 0 && (await isRepoShallow({ cwd }))) {
     warning(
-      `The shallow history ends before ${unexplained.join(', ')} reached its version commit, ` +
-        'so PRs from an earlier one may go uncredited. Use fetch-depth: 0.',
+      `The shallow history ends before every version of ${unfinished.join(', ')} this publish may ` +
+        'have shipped, so some PRs may go uncredited. Use fetch-depth: 0.',
     );
   }
 
