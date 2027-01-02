@@ -60,6 +60,31 @@ describe('prerelease mode', () => {
   });
 });
 
+it('reads a `.changeset` folder that is not at the root, before and after a prerelease', async () => {
+  const nested = checkout(singlePackageBase());
+  const project = { ...nested, cwd: path.join(nested.cwd, 'js') };
+  nested.write('js/package.json', JSON.stringify({ name: 'nested', version: '1.0.0' }));
+  nested.write('js/.changeset/config.json', JSON.stringify({ changelog: false }));
+  nested.commit('chore: add a project');
+  changeset(project, 'pre', 'enter', 'next');
+  nested.write('js/.changeset/one.md', "---\n'nested': patch\n---\n\nOne\n");
+  nested.commit('fix: one (#7)');
+  changeset(project, 'version');
+  nested.commit('chore: version (#900)');
+  nested.tag('nested@1.0.1-next.0');
+  changeset(project, 'pre', 'exit');
+  changeset(project, 'version');
+  nested.commit('chore: version (#901)');
+  nested.tag('nested@1.0.1');
+
+  for (const version of ['1.0.1-next.0', '1.0.1']) {
+    // oxlint-disable-next-line no-await-in-loop
+    expect(await shippedFrom(nested, { nested: version })).toEqual({
+      7: { direct: [`nested@${version}`], dependents: [] },
+    });
+  }
+});
+
 it('credits the dependents a real release bumped', async () => {
   const workspace = checkout(workspaceBase());
   workspace.write(

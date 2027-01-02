@@ -8,7 +8,8 @@ import { releaseTag } from './util.js';
 /** How many commits that consumed changesets to look at, for a package that reaches no earlier tag. */
 const MAX_CONSUMING_COMMITS = 100;
 
-const CHANGESET_FILES = ['.changeset/*.md', ':!*/README.md'];
+/** In any folder, since a project can sit below the repository's root. */
+const CHANGESET_FILES = [':(glob)**/.changeset/**/*.md', ':!*/README.md'];
 
 type Json = Record<string, unknown>;
 
