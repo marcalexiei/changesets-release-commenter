@@ -1,7 +1,7 @@
 import { info, warning } from '@actions/core';
 
 import type { CommentOn, ReleaseEntry, Released } from './types.js';
-import { byNumber, errorMessage } from './util.js';
+import { byNumber, errorMessage, mergeEntry, splitRefs } from './util.js';
 
 interface CommentApi {
   listCommentBodies: (issue: number) => Promise<Array<string>>;
@@ -48,19 +48,22 @@ interface PostRequest {
 const FOOTER =
   '<sub>🤖 Posted by [changesets-release-commenter](https://github.com/marcalexiei/changesets-release-commenter)</sub>';
 
+/** Longer lists of dependents are collapsed, so they do not bury what the PR itself changed. */
+const MAX_OPEN_DEPENDENTS = 5;
+
 /** The marker carries the package set, so re-running the same release is a no-op. */
 function markerFor(markerId: string, refs: ReadonlyArray<string>): string {
   return `<!-- ${markerId}:${refs.toSorted().join(',')} -->`;
 }
 
 /**
- * Whether a comment already names every one of `direct`. Dependents are left out of the match,
- * so a change in how they resolve, or `include-dependents`, does not post the release again.
+ * Whether a comment already names every one of `leading`. Other dependents are left out of the
+ * match, so a change in how they resolve, or `include-dependents`, does not post the release again.
  */
 function alreadyCommented(
   bodies: ReadonlyArray<string>,
   markerId: string,
-  direct: ReadonlyArray<string>,
+  leading: ReadonlyArray<string>,
 ): boolean {
   const prefix = `<!-- ${markerId}:`;
   return bodies.some((body) =>
@@ -68,12 +71,8 @@ function alreadyCommented(
       .split(prefix)
       .slice(1)
       .some((rest) => {
-        const end = rest.indexOf(' -->');
-        if (end === -1) {
-          return false;
-        }
-        const refs = new Set(rest.slice(0, end).split(','));
-        return direct.every((ref) => refs.has(ref));
+        const refs = new Set(rest.split(' -->', 1)[0]?.split(','));
+        return leading.every((ref) => refs.has(ref));
       }),
   );
 }
@@ -101,21 +100,24 @@ function renderList(options: RenderOptions, refs: ReadonlyArray<string>): string
     .join('\n');
 }
 
-/**
- * Direct and dependent packages are listed separately: the direct ones are what the change *is*,
- * the dependents are how it reaches people. Merging them would overstate what changed in each.
- */
+/** Dependents are listed apart, since merging them would overstate what changed in each. */
 function renderBody(options: RenderOptions, lead: string, entry: ReleaseEntry): string {
-  const direct = [...entry.direct];
-  const dependents = [...entry.dependents];
-  const sections = [`${lead}\n\n${renderList(options, direct)}`];
-  if (dependents.length > 0) {
-    sections.push(`Also republished with this change:\n\n${renderList(options, dependents)}`);
+  const { leading, others } = splitRefs(entry);
+  const sections = [`${lead}\n\n${renderList(options, leading)}`];
+  if (others.length > 0) {
+    const title = 'Also republished with this change:';
+    const list = renderList(options, others);
+    sections.push(
+      others.length > MAX_OPEN_DEPENDENTS
+        ? // GitHub renders the Markdown inside only after a blank line.
+          `<details>\n<summary>${title} ${String(others.length)} packages</summary>\n\n${list}\n\n</details>`
+        : `${title}\n\n${list}`,
+    );
   }
   if (options.footer) {
     sections.push(FOOTER);
   }
-  const marker = markerFor(options.markerId, [...direct, ...dependents]);
+  const marker = markerFor(options.markerId, [...leading, ...others]);
   return `${sections.join('\n\n')}\n\n${marker}`;
 }
 
@@ -123,7 +125,7 @@ async function post(options: CommentOptions, request: PostRequest): Promise<Outc
   const { kind, number, entry } = request;
   try {
     const existing = await options.api.listCommentBodies(number);
-    if (alreadyCommented(existing, options.markerId, [...entry.direct])) {
+    if (alreadyCommented(existing, options.markerId, splitRefs(entry).leading)) {
       info(`  ${kind} #${number}: already commented, skipping`);
       return { kind, number, result: 'already-commented' };
     }
@@ -160,14 +162,14 @@ interface IssueEntry extends ReleaseEntry {
 
 /**
  * issue -> the packages and PRs that closed it, unioned across every PR in the release. A PR
- * whose closing issues cannot be read is reported in `failures`, and its issues go uncommented.
+ * whose closing issues cannot be read is reported in `failures`.
  */
 async function groupIssues(
   options: CommentOptions,
   failures: Array<Outcome>,
 ): Promise<Map<number, IssueEntry>> {
   const issues = new Map<number, IssueEntry>();
-  for (const [pr, released] of options.released) {
+  for (const [pr, released] of byNumber(options.released)) {
     let closed: Array<{ number: number; repo: string }> = [];
     try {
       // oxlint-disable-next-line no-await-in-loop
@@ -188,12 +190,7 @@ async function groupIssues(
           dependents: new Set<string>(),
           prs: new Set<number>(),
         };
-        for (const ref of released.direct) {
-          entry.direct.add(ref);
-        }
-        for (const ref of released.dependents) {
-          entry.dependents.add(ref);
-        }
+        mergeEntry(entry, released);
         entry.prs.add(pr);
         issues.set(issue, entry);
       } else {
@@ -208,14 +205,16 @@ async function commentOnIssues(options: CommentOptions): Promise<Array<Outcome>>
   info('Resolving closed issues:');
   const outcomes: Array<Outcome> = [];
   const issues = await groupIssues(options, outcomes);
+  if (outcomes.length > 0) {
+    // Any of these issues may be missing a PR, and a re-run would then comment on it again.
+    info('Leaving every issue to a re-run, since some PRs could not be read.');
+    return outcomes;
+  }
   if (issues.size > 0) {
     info('Commenting on issues:');
   }
   for (const [issue, entry] of byNumber(issues)) {
-    const by = [...entry.prs]
-      .toSorted((one, two) => one - two)
-      .map((pr) => `#${pr}`)
-      .join(', ');
+    const by = [...entry.prs].map((pr) => `#${pr}`).join(', ');
     const lead = `🚀 Fixed by ${by}, released in:`;
     // oxlint-disable-next-line no-await-in-loop
     outcomes.push(await post(options, { kind: 'issue', number: issue, lead, entry }));

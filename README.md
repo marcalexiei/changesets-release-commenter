@@ -6,8 +6,8 @@ shipped in, each version linked to its GitHub release.
 
 > 🚀 Fixed by #42, released in:
 >
-> - [`@acme/core@2.4.0`](https://github.com/acme/acme/releases/tag/%40acme%2Fcore%402.4.0)
-> - [`@acme/cli@1.9.2`](https://github.com/acme/acme/releases/tag/%40acme%2Fcli%401.9.2)
+> - [`@acme/core@2.4.0`](https://github.com/acme/acme/releases/tag/%40acme/core%402.4.0)
+> - [`@acme/cli@1.9.2`](https://github.com/acme/acme/releases/tag/%40acme/cli%401.9.2)
 
 ## Why another one
 
@@ -25,7 +25,7 @@ opened a `cli` bug report wants the `cli` version, not a list of four.
   no per-package attribution either.
 
 It reads the changesets the release consumed, so the attribution is the one Changesets itself
-used — no guessing from file paths, no dependency on a particular changelog generator.
+used — no guessing from file paths, and no changelog read, so any generator works, or none.
 
 ## Usage
 
@@ -97,17 +97,16 @@ dot notation parses as a subtraction.
 
 ## Inputs
 
-| Input                | Default                        | Description                                                            |
-| -------------------- | ------------------------------ | ---------------------------------------------------------------------- |
-| `published-packages` | —, required                    | The `published-packages` output of `changesets/action`.                |
-| `github-token`       | `${{ github.token }}`          | Needs `pull-requests: write` and `issues: write`.                      |
-| `comment-on`         | `both`                         | `both`, `prs`, or `issues`.                                            |
-| `resolve-via`        | `auto`                         | `auto`, `changesets`, or `changelog`. See **How it works**.            |
-| `include-dependents` | `true`                         | Also report packages republished because they depend on a changed one. |
-| `link-releases`      | `true`                         | Link each `package@version` to its GitHub release page.                |
-| `footer`             | `true`                         | Add a line crediting this action at the end of each comment.           |
-| `marker-id`          | `changesets-release-commenter` | Hidden marker used to avoid double-posting.                            |
-| `dry-run`            | `false`                        | Resolve and log everything, post nothing.                              |
+| Input                | Default                        | Description                                                    |
+| -------------------- | ------------------------------ | -------------------------------------------------------------- |
+| `published-packages` | —, required                    | The `published-packages` output of `changesets/action`.        |
+| `github-token`       | `${{ github.token }}`          | Needs `pull-requests: write` and `issues: write`.              |
+| `comment-on`         | `both`                         | `both`, `prs`, or `issues`.                                    |
+| `include-dependents` | `true`                         | Also report packages republished because a dependency changed. |
+| `link-releases`      | `true`                         | Link each `package@version` to its GitHub release page.        |
+| `footer`             | `true`                         | Add a line crediting this action at the end of each comment.   |
+| `marker-id`          | `changesets-release-commenter` | Hidden marker used to avoid double-posting.                    |
+| `dry-run`            | `false`                        | Resolve and log everything, post nothing.                      |
 
 ## Outputs
 
@@ -120,34 +119,37 @@ dot notation parses as a subtraction.
 1. Resolves the release commit from a tag this publish pushed — `<name>@<version>` in a workspace,
    `v<version>` otherwise. Never `HEAD`, which on a `workflow_run` checkout may have moved past the
    release. An earlier version commit that was never published on its own (a changeset was
-   pending when it merged) is included too, when it bumped a package to the version published now.
-2. Finds the PRs the release shipped (`resolve-via`):
-   - **`changesets`** — the `.changeset/*.md` files the release consumed, read at the release
-     commit's parent. Their front matter names the packages as the author declared them, so this
-     works with **any** changelog generator; one API call per changeset.
-   - **`changelog`** — `/pull/N` links in the `*CHANGELOG.md` diff, attributed to the package
-     owning each file. Zero API calls, but needs `@changesets/changelog-github`.
-   - **`auto`** (default) — `changesets`, falling back to `changelog`. Both give identical output,
-     so `auto` changes only the number of API calls.
+   pending when it merged) is included too, recognized by a version that has no tag.
+2. Finds the PRs the release shipped from the `.changeset/*.md` files its version commit consumed,
+   read at that commit's parent. Their front matter names the packages as the author declared them. In
+   prerelease mode, each prerelease reports its own changesets, and the stable release reports them
+   all again.
 3. With `include-dependents` (default), also attributes packages republished _because_ of the
-   change, listed separately.
+   change, listed separately and collapsed when there are more than five. They are the only ones
+   listed when the changed package itself was not published, such as a private one bundled into
+   them. They are the packages the version commit bumped whose `package.json` took the new version
+   of the changed one, or of another of them.
 4. Comments on each PR, then on the issues those PRs close, unioning the packages when several PRs
    close the same one.
 
 Re-running is a no-op: each comment carries a marker holding its package set, and a thread whose
 marker already names every directly-changed package is skipped. Dependents are left out of that
-match, so turning `include-dependents` on or off does not post again.
+match unless they are all there is, so turning `include-dependents` on or off does not post again.
 
 The job summary lists what each PR shipped in and what happened on each thread: commented,
 skipped, not posted in a dry run, or failed. One failed thread does not stop the others; the run
-fails at the end, and re-running retries only those.
+fails at the end, and re-running retries only those. If the issues a PR closes cannot be read, every
+issue waits for the re-run, so that none gets a second comment.
 
 ## Limits
 
 - `closingIssuesReferences` only sees closing keywords in the PR body. Issues closed by hand, or
   referenced only in a commit message, are missed.
+- Only Changesets v3 is supported. Prereleases made with v2 credit nobody.
 - A changeset committed straight to the default branch has no PR, so it is skipped.
-- A shallow clone is deepened automatically, but `fetch-depth: 0` starts deep and is faster.
+- When the first version of a new package is never published, the PRs in it go uncredited: with no
+  earlier tag, it cannot be told from a version released before the repository had tags.
+- The rest of a shallow clone is fetched automatically, but `fetch-depth: 0` is faster.
 
 Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 

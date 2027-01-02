@@ -1,9 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { collect, resolveTags } from '../src/collect.js';
-
+import { shippedFrom } from './fixtures/collect.js';
 import type { Repo } from './fixtures/git.js';
-import { checkout, shallowClone, singlePackageBase } from './fixtures/repos.js';
+import { change, checkout, consume, shallowClone, singlePackageBase } from './fixtures/repos.js';
 
 /**
  * A repository shaped like one that ships a built artifact: the version commit consumes the
@@ -12,22 +11,9 @@ import { checkout, shallowClone, singlePackageBase } from './fixtures/repos.js';
 
 let repo: Repo;
 
-/** Every commit maps to the same PR, which is all these tests need to tell resolution apart. */
-const commitToPullRequest = async (): Promise<number | null> => Promise.resolve(42);
-
-/** The `name@version` list each PR shipped in, as a plain object the assertions can read. */
-const shipped = async (version = '1.0.1'): Promise<Record<string, Array<string>>> => {
-  const published = [{ name: 'fixture', version }];
-  const released = await collect({
-    cwd: repo.cwd,
-    published,
-    tags: await resolveTags(repo.cwd, published),
-    resolveVia: 'changesets',
-    includeDependents: false,
-    commitToPullRequest,
-  });
-  return Object.fromEntries([...released].map(([pr, entry]) => [pr, [...entry.direct].toSorted()]));
-};
+/** The PRs credited, in ascending order. */
+const shippedBy = async (version: string): Promise<Array<number>> =>
+  Object.keys(await shippedFrom(repo, { fixture: version })).map(Number);
 
 beforeEach(() => {
   repo = checkout(singlePackageBase());
@@ -37,16 +23,94 @@ describe('a tag that names the version commit', () => {
   it('resolves the changesets that commit consumed', async () => {
     repo.tag('v1.0.1');
 
-    expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
+    expect(await shippedBy('1.0.1')).toEqual([42]);
   });
 });
 
-describe('a shallow clone', () => {
-  it('deepens before deciding the release commit has no parent', async () => {
-    repo.tag('v1.0.1');
-    repo = shallowClone(repo, 1);
+describe('a changeset added in the first commit of the repository', () => {
+  it('is credited like any other', async () => {
+    repo.git('switch', '--quiet', '--orphan', 'fresh');
+    repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.1' }));
+    change(repo, 1, { fixture: 'patch' });
+    consume(repo, '.changeset/pr-1.md');
 
-    expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
+    expect(await shippedBy('1.0.2')).toEqual([1]);
+  });
+});
+
+/** 1.0.2 was not published because the changeset 1.0.3 consumed was already pending. */
+const supersede = (): void => {
+  change(repo, 7, { fixture: 'patch' });
+  change(repo, 8, { fixture: 'patch' });
+  for (const [pr, version] of [
+    [7, '1.0.2'],
+    [8, '1.0.3'],
+  ] as const) {
+    repo.git('rm', '--quiet', `.changeset/pr-${String(pr)}.md`);
+    repo.write('package.json', JSON.stringify({ name: 'fixture', version }));
+    repo.commit('chore: release');
+  }
+  repo.tag('v1.0.3');
+};
+
+describe('a changeset file', () => {
+  it('is read when its name is not ASCII', async () => {
+    repo.write('.changeset/añadir-opción.md', "---\n'fixture': patch\n---\n\nAdd\n");
+    repo.commit('feat: add (#7)');
+    consume(repo, '.changeset/añadir-opción.md');
+    expect(await shippedBy('1.0.2')).toEqual([7]);
+  });
+
+  it('credits the PR that wrote it, not one that renamed it', async () => {
+    change(repo, 7, { fixture: 'patch' });
+    repo.git('mv', '.changeset/pr-7.md', '.changeset/two.md');
+    repo.commit('chore: rename (#8)');
+    consume(repo, '.changeset/two.md');
+    expect(await shippedBy('1.0.2')).toEqual([7]);
+  });
+});
+
+it('credits the PR that replaced a changeset with its own, not the one that wrote the first', async () => {
+  repo.write('.changeset/brave-cats.md', "---\n'fixture': patch\n---\n\nFix the parser\n");
+  repo.commit('fix: parser (#7)');
+  repo.git('rm', '--quiet', '.changeset/brave-cats.md');
+  repo.write('.changeset/silly-dogs.md', "---\n'fixture': patch\n---\n\nRewrite the lexer\n");
+  repo.commit('fix: lexer (#8)');
+  consume(repo, '.changeset/silly-dogs.md');
+  expect(await shippedBy('1.0.2')).toEqual([8]);
+});
+
+describe('a version superseded before it was published', () => {
+  it('credits its PRs with the version that shipped them', async () => {
+    repo.tag('v1.0.1');
+    supersede();
+    expect(await shippedBy('1.0.3')).toEqual([7, 8]);
+  });
+
+  it('leaves out untagged versions when no earlier one has a tag either', async () => {
+    supersede();
+    expect(await shippedBy('1.0.3')).toEqual([8]);
+  });
+});
+
+describe('a shallow clone that cannot be completed', () => {
+  beforeEach(() => {
+    change(repo, 7, { fixture: 'patch' });
+    repo.write('filler.txt', 'filler\n');
+    repo.commit('chore: unrelated (#8)');
+    consume(repo, '.changeset/pr-7.md');
+  });
+
+  it('credits nobody for a changeset added before it ends, not the commit it ends at', async () => {
+    repo = shallowClone(repo, 2);
+    repo.git('remote', 'remove', 'origin');
+    expect(await shippedBy('1.0.2')).toEqual([]);
+  });
+
+  it('fails when it ends at the release commit', async () => {
+    repo = shallowClone(repo, 1);
+    repo.git('remote', 'remove', 'origin');
+    await expect(shippedBy('1.0.2')).rejects.toThrow('is unreachable. Use fetch-depth: 0.');
   });
 });
 
@@ -56,25 +120,34 @@ describe('a tag that names a commit built on top of the version commit', () => {
     repo.commit('v1.0.1');
     repo.tag('v1.0.1');
 
-    expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
+    expect(await shippedBy('1.0.1')).toEqual([42]);
   });
 
-  it('walks back past several commits to the version commit', async () => {
-    for (let index = 0; index < 8; index += 1) {
-      repo.write(`filler-${String(index)}.txt`, 'filler\n');
-      repo.commit(`chore: filler ${String(index)}`);
-    }
+  it('walks past a commit that renamed a changeset by hand', async () => {
+    repo.write('.changeset/next-one.md', "---\n'fixture': patch\n---\n\nNot released yet\n");
+    repo.commit('fix: not released yet');
+    repo.git('mv', '.changeset/next-one.md', '.changeset/later-one.md');
+    repo.commit('chore: rename a changeset');
     repo.tag('v1.0.1');
 
-    expect(await shipped()).toEqual({ 42: ['fixture@1.0.1'] });
+    expect(await shippedBy('1.0.1')).toEqual([42]);
   });
 
-  it('stops at a version commit that bumped nothing to the published version', async () => {
+  it('credits what the tagged commit consumed when no commit bumped the package', async () => {
+    change(repo, 7, { fixture: 'patch' });
+    repo.git('rm', '--quiet', '.changeset/pr-7.md');
+    repo.commit('chore: release');
+    repo.tag('v2.0.0');
+
+    expect(await shippedBy('2.0.0')).toEqual([7]);
+  });
+
+  it('leaves out a version commit that bumped nothing to the published version', async () => {
     repo.write('filler.txt', 'filler\n');
     repo.commit('chore: filler');
     repo.tag('v1.0.2');
 
-    expect(await shipped('1.0.2')).toEqual({});
+    expect(await shippedBy('1.0.2')).toEqual([]);
   });
 });
 
@@ -82,17 +155,8 @@ describe('a version that was never tagged', () => {
   it('names the newest tags of the same package', async () => {
     repo.tag('v1.0.1');
     repo.tag('unrelated');
-    const published = [{ name: 'fixture', version: '9.9.9' }];
-
-    await expect(
-      collect({
-        cwd: repo.cwd,
-        published,
-        tags: await resolveTags(repo.cwd, published),
-        resolveVia: 'changesets',
-        includeDependents: false,
-        commitToPullRequest,
-      }),
-    ).rejects.toThrow('Tried: fixture@9.9.9, v9.9.9. Newest tags for these packages: v1.0.1');
+    await expect(shippedBy('9.9.9')).rejects.toThrow(
+      'Tried: fixture@9.9.9, v9.9.9. Newest tags for these packages: v1.0.1',
+    );
   });
 });

@@ -82,6 +82,64 @@ describe('renderBody', () => {
   });
 });
 
+const refs = (name: string, count: number): Set<string> =>
+  new Set(Array.from({ length: count }, (_, index) => `${name}-${String(index)}@1.0.0`));
+
+const bodyWith = (direct: number, dependents: number): string =>
+  renderBody({ ...base, linkReleases: false }, 'x', {
+    direct: refs('lib', direct),
+    dependents: refs('app', dependents),
+  });
+
+describe('the dependents', () => {
+  it('are listed in full up to five', () => {
+    expect(bodyWith(1, 5)).toContain('Also republished with this change:\n\n- `app-0@1.0.0`\n');
+    expect(bodyWith(1, 5)).not.toContain('<details>');
+  });
+
+  it('are collapsed above five, with the marker outside', () => {
+    expect(bodyWith(1, 6)).toMatch(
+      /^x\n\n- `lib-0@1\.0\.0`\n\n<details>\n<summary>Also republished with this change: 6 packages<\/summary>\n\n(?:- `app-\d@1\.0\.0`\n){6}\n<\/details>\n\n<!-- .* -->$/u,
+    );
+  });
+
+  it('are never collapsed when they are all there is', () => {
+    expect(bodyWith(0, 6)).not.toContain('<details>');
+  });
+});
+
+describe('a PR whose own package was not published', () => {
+  const entry = { direct: new Set<string>(), dependents: new Set(['app@1.0.1']) };
+
+  it('lists the dependents it shipped in, with no empty list before them', () => {
+    expect(renderBody(base, '🚀 Released in:', entry)).toBe(
+      '🚀 Released in:\n\n- [`app@1.0.1`](https://github.com/o/r/releases/tag/app%401.0.1)\n\n' +
+        '<!-- changesets-release-commenter:app@1.0.1 -->',
+    );
+  });
+
+  it('is skipped only when a marker names those dependents', async () => {
+    const results: Array<string> = [];
+    for (const ref of ['app@1.0.0', 'app@1.0.1']) {
+      const api: CommentApi = {
+        listCommentBodies: async () => Promise.resolve([markerFor(base.markerId, [ref])]),
+        createComment: async () => Promise.resolve(),
+        closingIssues: async () => Promise.resolve([]),
+      };
+      // oxlint-disable-next-line no-await-in-loop
+      const outcomes = await comment({
+        ...base,
+        released: new Map([[1, entry]]),
+        api,
+        commentOn: 'prs',
+        dryRun: false,
+      });
+      results.push(...outcomes.map((outcome) => outcome.result));
+    }
+    expect(results).toEqual(['commented', 'already-commented']);
+  });
+});
+
 describe('the footer', () => {
   it('sits between the packages and the marker, so the marker still ends the body', () => {
     expect(
@@ -94,21 +152,6 @@ describe('the footer', () => {
         `${FOOTER}\n\n` +
         '<!-- changesets-release-commenter:pkg@1.0.0 -->',
     );
-  });
-
-  it('is absent when turned off', () => {
-    const body = renderBody({ ...base, footer: false }, '🚀 Released in:', {
-      direct: new Set(['pkg@1.0.0']),
-      dependents: new Set(),
-    });
-    expect(body).not.toContain(FOOTER);
-  });
-
-  it('leaves the marker unchanged, so a comment posted before it is still deduplicated', () => {
-    const entry = { direct: new Set(['pkg@1.0.0']), dependents: new Set<string>() };
-    const marker = markerFor('changesets-release-commenter', ['pkg@1.0.0']);
-    expect(renderBody({ ...base, footer: true }, 'x', entry)).toContain(marker);
-    expect(renderBody({ ...base, footer: false }, 'x', entry)).toContain(marker);
   });
 });
 
@@ -142,7 +185,7 @@ describe('a thread that fails', () => {
     ]);
   });
 
-  it('reports a PR whose closing issues cannot be read, and comments on the others', async () => {
+  it('leaves every issue to a re-run when the ones a PR closes cannot be read', async () => {
     const posted: Array<number> = [];
     const outcomes = await run({
       listCommentBodies: async () => Promise.resolve([]),
@@ -156,7 +199,7 @@ describe('a thread that fails', () => {
           : Promise.resolve([{ number: pr * 10, repo: 'o/r' }]),
     });
 
-    expect(posted).toEqual([1, 2, 3, 20, 30]);
+    expect(posted).toEqual([1, 2, 3]);
     expect(outcomes.filter((outcome) => outcome.result === 'failed')).toEqual([
       {
         kind: 'PR',
@@ -164,6 +207,34 @@ describe('a thread that fails', () => {
         result: 'failed',
         error: 'reading the issues it closes: timeout',
       },
+    ]);
+  });
+});
+
+describe('an issue closed by several PRs', () => {
+  it('lists a package once when one PR changed it and another only republished it', async () => {
+    const bodies: Array<string> = [];
+    await comment({
+      ...base,
+      linkReleases: false,
+      released: new Map([
+        [5, { direct: new Set(['utils@1.1.0']), dependents: new Set(['app@1.0.1']) }],
+        [6, { direct: new Set(['app@1.0.1']), dependents: new Set<string>() }],
+      ]),
+      api: {
+        listCommentBodies: async () => Promise.resolve([]),
+        createComment: async (_issue, body) => {
+          bodies.push(body);
+          return Promise.resolve();
+        },
+        closingIssues: async () => Promise.resolve([{ number: 99, repo: 'o/r' }]),
+      },
+      commentOn: 'issues',
+      dryRun: false,
+    });
+    expect(bodies).toEqual([
+      '🚀 Fixed by #5, #6, released in:\n\n- `app@1.0.1`\n- `utils@1.1.0`\n\n' +
+        '<!-- changesets-release-commenter:app@1.0.1,utils@1.1.0 -->',
     ]);
   });
 });

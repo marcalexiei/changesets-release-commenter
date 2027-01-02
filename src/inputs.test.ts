@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { COMMENT_ON, oneOf, parsePublished } from './inputs.js';
+import { parseCommentOn, parsePublished } from './inputs.js';
 
 describe('parsePublished', () => {
   it('reads the changesets/action output', () => {
@@ -30,13 +30,13 @@ describe('parsePublished', () => {
   });
 });
 
-describe('oneOf', () => {
+describe('parseCommentOn', () => {
   it('returns an allowed value', () => {
-    expect(oneOf(COMMENT_ON, 'prs', 'comment-on')).toBe('prs');
+    expect(parseCommentOn('prs')).toBe('prs');
   });
 
   it('names the options when the value is not one of them', () => {
-    expect(() => oneOf(COMMENT_ON, 'all', 'comment-on')).toThrow(
+    expect(() => parseCommentOn('all')).toThrow(
       "comment-on must be both, prs, issues (got 'all').",
     );
   });

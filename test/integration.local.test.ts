@@ -4,7 +4,8 @@ import { existsSync } from 'node:fs';
 // Local-only: drives collect() against the playground checkout when it is present.
 import { describe, expect, it } from 'vitest';
 
-import { collect, resolveTags } from '../src/collect.js';
+import { shippedFrom } from './fixtures/collect.js';
+import { openRepo } from './fixtures/git.js';
 
 const REPO = 'marcalexiei/changesets-release-commenter-playground';
 const cwd = `${process.env.HOME}/development/changesets-release-commenter-playground`;
@@ -16,11 +17,11 @@ const reachable =
 const releases = [
   {
     name: 'one version commit',
-    published: [
-      { name: 'fixture-utils', version: '1.1.0' },
-      { name: 'fixture-plugin-a', version: '1.0.1' },
-      { name: 'fixture-plugin-b', version: '1.0.1' },
-    ],
+    versions: {
+      'fixture-utils': '1.1.0',
+      'fixture-plugin-a': '1.0.1',
+      'fixture-plugin-b': '1.0.1',
+    },
     expected: {
       4: ['fixture-plugin-a@1.0.1'],
       5: ['fixture-utils@1.1.0'],
@@ -30,11 +31,11 @@ const releases = [
   },
   {
     name: 'two version commits in one publish',
-    published: [
-      { name: 'fixture-plugin-a', version: '1.1.1' },
-      { name: 'fixture-plugin-b', version: '1.1.5' },
-      { name: 'fixture-utils', version: '1.1.5' },
-    ],
+    versions: {
+      'fixture-plugin-a': '1.1.1',
+      'fixture-plugin-b': '1.1.5',
+      'fixture-utils': '1.1.5',
+    },
     expected: {
       36: ['fixture-utils@1.1.5'],
       37: ['fixture-plugin-b@1.1.5'],
@@ -58,22 +59,14 @@ const commitToPullRequest = async (sha: string): Promise<number | null> => {
 };
 
 describe.runIf(reachable)('collect against the playground', () => {
-  for (const { name, published, expected } of releases) {
-    for (const resolveVia of ['changesets', 'changelog'] as const) {
-      it(`resolves ${name} via ${resolveVia}`, async () => {
-        const released = await collect({
-          cwd,
-          published,
-          tags: await resolveTags(cwd, published),
-          resolveVia,
-          includeDependents: false,
-          commitToPullRequest,
-        });
-        const obj = Object.fromEntries(
-          [...released].map(([pr, entry]) => [pr, [...entry.direct].toSorted()]),
-        );
-        expect(obj).toEqual(expected);
-      }, 60_000);
-    }
+  for (const { name, versions, expected } of releases) {
+    it(`resolves ${name}`, async () => {
+      const released = await shippedFrom(openRepo(cwd), versions, {
+        includeDependents: false,
+        commitToPullRequest,
+      });
+      const direct = Object.entries(released).map(([pr, entry]) => [pr, entry.direct]);
+      expect(Object.fromEntries(direct)).toEqual(expected);
+    }, 60_000);
   }
 });

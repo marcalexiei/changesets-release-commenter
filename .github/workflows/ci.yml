@@ -88,7 +88,6 @@ jobs:
             "INPUT_GITHUB-TOKEN=${GITHUB_TOKEN}" \
             'INPUT_PUBLISHED-PACKAGES=[{"name":"changesets-release-commenter","version":"0.3.1"}]' \
             INPUT_COMMENT-ON=both \
-            INPUT_RESOLVE-VIA=auto \
             INPUT_MARKER-ID=changesets-release-commenter \
             INPUT_INCLUDE-DEPENDENTS=true \
             INPUT_LINK-RELEASES=true \

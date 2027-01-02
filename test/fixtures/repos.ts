@@ -11,8 +11,6 @@ process.on('exit', () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const SERVER = 'https://github.com/o/r';
-
 /**
  * Each shape is built once and then copied per test: the history is identical every time, and
  * only the copy is cheap enough to do in a `beforeEach`.
@@ -30,20 +28,16 @@ function base(name: string, populate: (repo: Repo) => void): string {
   return cwd;
 }
 
-let copies = 0;
-
 /** A working copy of a base, free to commit and tag without disturbing the original. */
 function checkout(baseCwd: string): Repo {
-  copies += 1;
-  const cwd = path.join(root, `copy-${String(copies)}`);
+  const cwd = mkdtempSync(path.join(root, 'copy-'));
   cpSync(baseCwd, cwd, { recursive: true });
   return openRepo(cwd);
 }
 
 /** A `--depth` clone of a fixture, as `actions/checkout` makes by default. */
 function shallowClone(origin: Repo, depth: number): Repo {
-  copies += 1;
-  const cwd = path.join(root, `shallow-${String(copies)}`);
+  const cwd = mkdtempSync(path.join(root, 'shallow-'));
   origin.git('clone', '--quiet', `--depth=${String(depth)}`, `file://${origin.cwd}`, cwd);
   return openRepo(cwd);
 }
@@ -62,13 +56,30 @@ function singlePackageBase(): string {
       '.changeset/tidy-pandas-clap.md',
       "---\n'fixture': patch\n---\n\nSomething happened\n",
     );
-    repo.commit('fix: something');
+    repo.commit('fix: something (#42)');
 
-    rmSync(path.join(repo.cwd, '.changeset/tidy-pandas-clap.md'));
+    repo.git('rm', '--quiet', '.changeset/tidy-pandas-clap.md');
     repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.1' }));
-    repo.write('CHANGELOG.md', '# fixture\n\n## 1.0.1\n');
     repo.commit('chore: release');
   });
+}
+
+/** A PR whose changeset, `.changeset/pr-<pr>.md`, gives each package its bump. */
+function change(repo: Repo, pr: number, bumps: Record<string, string>): void {
+  const lines = Object.entries(bumps).map(([name, bump]) => `'${name}': ${bump}\n`);
+  repo.write(
+    `.changeset/pr-${String(pr)}.md`,
+    `---\n${lines.join('')}---\n\nChange ${String(pr)}\n`,
+  );
+  repo.commit(`fix: change (#${String(pr)})`);
+}
+
+/** Releases the single package as 1.0.2, consuming `files`. */
+function consume(repo: Repo, ...files: Array<string>): void {
+  repo.git('rm', '--quiet', ...files);
+  repo.write('package.json', JSON.stringify({ name: 'fixture', version: '1.0.2' }));
+  repo.commit('chore: release');
+  repo.tag('v1.0.2');
 }
 
 /**
@@ -98,7 +109,7 @@ function workspaceBase(): string {
       '.changeset/brave-otters-sing.md',
       "---\n'fixture-utils': minor\n---\n\nAdd a helper\n",
     );
-    const utilsSha = repo.commit('feat(utils): add a helper (#5)');
+    repo.commit('feat(utils): add a helper (#5)');
 
     repo.write(
       '.changeset/lazy-moths-run.md',
@@ -106,8 +117,7 @@ function workspaceBase(): string {
     );
     repo.commit('fix(plugin-a): correct a path (#6)');
 
-    rmSync(path.join(repo.cwd, '.changeset/brave-otters-sing.md'));
-    rmSync(path.join(repo.cwd, '.changeset/lazy-moths-run.md'));
+    repo.git('rm', '--quiet', '.changeset/brave-otters-sing.md', '.changeset/lazy-moths-run.md');
     repo.write(
       'packages/utils/package.json',
       JSON.stringify({ name: 'fixture-utils', version: '1.1.0' }),
@@ -120,20 +130,10 @@ function workspaceBase(): string {
         dependencies: { 'fixture-utils': '1.1.0' },
       }),
     );
-    repo.write(
-      'packages/utils/CHANGELOG.md',
-      `# fixture-utils\n\n## 1.1.0\n\n### Minor Changes\n\n- [#5](${SERVER}/pull/5) - Add a helper\n`,
-    );
-    // The dependency-bump line carries a commit link and no PR link, exactly as changesets writes it.
-    repo.write(
-      'packages/plugin-a/CHANGELOG.md',
-      `# fixture-plugin-a\n\n## 1.0.1\n\n### Patch Changes\n\n- [#6](${SERVER}/pull/6) - Correct a path\n` +
-        `- Updated dependencies [[\`${utilsSha}\`](${SERVER}/commit/${utilsSha})]:\n  - fixture-utils@1.1.0\n`,
-    );
     repo.commit('chore: release');
     repo.tag('fixture-utils@1.1.0');
     repo.tag('fixture-plugin-a@1.0.1');
   });
 }
 
-export { checkout, SERVER, shallowClone, singlePackageBase, workspaceBase };
+export { change, checkout, consume, shallowClone, singlePackageBase, workspaceBase };

@@ -6,6 +6,7 @@ import type { CommentApi } from '../src/comment.js';
 import type { Released } from '../src/types.js';
 import { serializeReleased } from '../src/util.js';
 
+import { shippedFrom } from './fixtures/collect.js';
 import { pullRequestFromSubject } from './fixtures/git.js';
 import type { Repo } from './fixtures/git.js';
 import { checkout, workspaceBase } from './fixtures/repos.js';
@@ -26,11 +27,6 @@ const CLOSING = new Map([
   ],
   [6, []],
 ]);
-
-/** The direct packages each PR shipped in, as a plain object the assertions can read. */
-function directsOf(map: Released): Record<string, Array<string>> {
-  return Object.fromEntries([...map].map(([pr, entry]) => [pr, [...entry.direct].toSorted()]));
-}
 
 /** Records what was posted, and replays it so a second run sees its own comments. */
 function recordingApi(): CommentApi & { posted: Map<number, Array<string>> } {
@@ -78,7 +74,6 @@ describe('a release, from the repository to the comments it posts', () => {
       cwd: repo.cwd,
       published: PUBLISHED,
       tags,
-      resolveVia: 'changesets',
       includeDependents: true,
       commitToPullRequest: pullRequestFromSubject(repo),
     });
@@ -118,34 +113,17 @@ describe('a release, from the repository to the comments it posts', () => {
     expect([...api.posted.keys()].toSorted((one, two) => one - two)).toEqual([5, 6, 99]);
   });
 
-  it('looks up each commit once, though a changeset commit also bumps its dependents', async () => {
-    const looked: Array<string> = [];
+  it('credits a PR through its dependents alone when no published package was changed', async () => {
     const lookup = pullRequestFromSubject(repo);
-    await collect({
-      cwd: repo.cwd,
-      published: PUBLISHED,
-      tags,
-      resolveVia: 'changesets',
-      includeDependents: true,
-      commitToPullRequest: async (sha) => {
-        looked.push(sha);
-        return lookup(sha);
-      },
+    const viaDependents = await shippedFrom(
+      repo,
+      { 'fixture-plugin-a': '1.0.1' },
+      // Without PR 6, which changed the published package, nothing is credited directly.
+      { commitToPullRequest: async (sha) => ((await lookup(sha)) === 5 ? 5 : null) },
+    );
+    expect(viaDependents).toEqual({
+      5: { direct: [], dependents: ['fixture-plugin-a@1.0.1'] },
     });
-    expect(looked).toHaveLength(2);
-    expect(new Set(looked).size).toBe(2);
-  });
-
-  it('resolves the same packages through either route', async () => {
-    const viaChangelog = await collect({
-      cwd: repo.cwd,
-      published: PUBLISHED,
-      tags,
-      resolveVia: 'changelog',
-      includeDependents: true,
-      commitToPullRequest: pullRequestFromSubject(repo),
-    });
-    expect(directsOf(viaChangelog)).toEqual(directsOf(released));
   });
 
   it('posts nothing the second time, because the marker is already on the thread', async () => {
