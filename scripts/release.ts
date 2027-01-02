@@ -24,12 +24,14 @@ if (CHANGESETS_OUTPUT === undefined) {
   throw new Error('CHANGESETS_OUTPUT is not set.');
 }
 
-const post = async (endpoint: string, body: object): Promise<string> => {
-  const response = await fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/${endpoint}`, {
-    method: 'POST',
+const request = async (endpoint: string, init?: RequestInit): Promise<Response> =>
+  fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/${endpoint}`, {
+    ...init,
     headers: { Authorization: `Bearer ${GITHUB_TOKEN}` },
-    body: JSON.stringify(body),
   });
+
+const post = async (endpoint: string, body: object): Promise<string> => {
+  const response = await request(endpoint, { method: 'POST', body: JSON.stringify(body) });
   if (!response.ok) {
     throw new Error(`POST ${endpoint}: ${response.status} ${await response.text()}`);
   }
@@ -42,14 +44,19 @@ const rev = (spec: string): string => execFileSync('git', ['rev-parse', spec]).t
 
 const tag = `v${npm_package_version}`;
 
-// Every push to `main` without changesets lands here, so skip a released version.
-const released =
+const hasTag = (): boolean =>
   execFileSync('git', ['ls-remote', '--tags', 'origin', `refs/tags/${tag}`]).length > 0;
 
-// Missing output warns in `changesets/action`; an empty one just means nothing was published.
-appendFileSync(CHANGESETS_OUTPUT, '');
+const hasRelease = async (): Promise<boolean> => {
+  const endpoint = `releases/tags/${tag}`;
+  const response = await request(endpoint);
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`GET ${endpoint}: ${response.status} ${await response.text()}`);
+  }
+  return response.ok;
+};
 
-if (!released) {
+const createTag = async (): Promise<void> => {
   const tree = await post('git/trees', {
     base_tree: rev('HEAD^{tree}'),
     tree: readdirSync('dist', { recursive: true, encoding: 'utf8' })
@@ -60,7 +67,17 @@ if (!released) {
   // No author or committer: either would stop GitHub from signing it.
   const commit = await post('git/commits', { message: tag, tree, parents: [rev('HEAD')] });
   await post('git/refs', { ref: `refs/tags/${tag}`, sha: commit });
+};
 
+// Missing output warns in `changesets/action`; an empty one just means nothing was published.
+appendFileSync(CHANGESETS_OUTPUT, '');
+
+// Every push to `main` without changesets lands here, so skip a released version.
+// A tag with no release is from a run that failed in between, so finish that one.
+if (!(await hasRelease())) {
+  if (!hasTag()) {
+    await createTag();
+  }
   appendFileSync(
     CHANGESETS_OUTPUT,
     `${JSON.stringify({ type: 'git-tag', tag, packageName: npm_package_name })}\n`,
