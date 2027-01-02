@@ -110,7 +110,7 @@ async function revertsVersions(cwd: string, sha: string): Promise<boolean> {
 
 interface VersionCommit {
   sha: string;
-  /** The ones to credit from it: any it bumped on the way here, and any whose bump was not found. */
+  /** The ones to credit from it: any it bumped on the way here, and on the newest any never found. */
   packages: ReadonlySet<string>;
 }
 
@@ -196,7 +196,7 @@ async function resolveVersionCommits(
     sha,
     packages: new Set(
       trails
-        .filter((trail) => trail.commits.length === 0 || trail.commits.includes(sha))
+        .filter(({ commits: own }) => (own.length === 0 ? sha === newest : own.includes(sha)))
         .map(({ name }) => name),
     ),
   }));

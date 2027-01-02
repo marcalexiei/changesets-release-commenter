@@ -206,3 +206,23 @@ describe('a release versioned on another branch', () => {
     expect(await shipped({ app: '1.0.1' })).toEqual({ 11: direct('app@1.0.1') });
   });
 });
+
+describe('a package whose bump is in no version commit', () => {
+  it('is not credited from an earlier version commit another package ships', async () => {
+    change(11, 'app');
+    change(12, 'lib');
+    release([11, 12], { app: '1.0.1', lib: '1.0.1' });
+    repo.tag('app@1.0.1');
+    setVersion('app', '2.0.0');
+    repo.commit('chore: bump app by hand');
+    change(13, 'lib');
+    release([13], { lib: '1.0.2' });
+    repo.tag('app@2.0.0');
+    repo.tag('lib@1.0.2');
+
+    expect(await shipped({ app: '2.0.0', lib: '1.0.2' })).toEqual({
+      12: direct('lib@1.0.2'),
+      13: direct('lib@1.0.2'),
+    });
+  });
+});
