@@ -125,9 +125,10 @@ dot notation parses as a subtraction.
    prerelease mode, each prerelease reports its own changesets, and the stable release reports them
    all again.
 3. With `include-dependents` (default), also attributes packages republished _because_ of the
-   change, listed separately. They are the only ones listed when the changed package itself was not
-   published, such as a private one bundled into them. They are the packages the version commit
-   bumped whose `package.json` took the new version of the changed one, or of another of them.
+   change, listed separately and collapsed when there are more than five. They are the only ones
+   listed when the changed package itself was not published, such as a private one bundled into
+   them. They are the packages the version commit bumped whose `package.json` took the new version
+   of the changed one, or of another of them.
 4. Comments on each PR, then on the issues those PRs close, unioning the packages when several PRs
    close the same one.
 

@@ -82,6 +82,32 @@ describe('renderBody', () => {
   });
 });
 
+const refs = (name: string, count: number): Set<string> =>
+  new Set(Array.from({ length: count }, (_, index) => `${name}-${String(index)}@1.0.0`));
+
+const bodyWith = (direct: number, dependents: number): string =>
+  renderBody({ ...base, linkReleases: false }, 'x', {
+    direct: refs('lib', direct),
+    dependents: refs('app', dependents),
+  });
+
+describe('the dependents', () => {
+  it('are listed in full up to five', () => {
+    expect(bodyWith(1, 5)).toContain('Also republished with this change:\n\n- `app-0@1.0.0`\n');
+    expect(bodyWith(1, 5)).not.toContain('<details>');
+  });
+
+  it('are collapsed above five, with the marker outside', () => {
+    expect(bodyWith(1, 6)).toMatch(
+      /^x\n\n- `lib-0@1\.0\.0`\n\n<details>\n<summary>Also republished with this change: 6 packages<\/summary>\n\n(?:- `app-\d@1\.0\.0`\n){6}\n<\/details>\n\n<!-- .* -->$/u,
+    );
+  });
+
+  it('are never collapsed when they are all there is', () => {
+    expect(bodyWith(0, 6)).not.toContain('<details>');
+  });
+});
+
 describe('a PR whose own package was not published', () => {
   const entry = { direct: new Set<string>(), dependents: new Set(['app@1.0.1']) };
 

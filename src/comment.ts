@@ -48,6 +48,9 @@ interface PostRequest {
 const FOOTER =
   '<sub>🤖 Posted by [changesets-release-commenter](https://github.com/marcalexiei/changesets-release-commenter)</sub>';
 
+/** Longer lists of dependents are collapsed, so they do not bury what the PR itself changed. */
+const MAX_OPEN_DEPENDENTS = 5;
+
 /** The marker carries the package set, so re-running the same release is a no-op. */
 function markerFor(markerId: string, refs: ReadonlyArray<string>): string {
   return `<!-- ${markerId}:${refs.toSorted().join(',')} -->`;
@@ -106,7 +109,14 @@ function renderBody(options: RenderOptions, lead: string, entry: ReleaseEntry): 
   const dependents = [...entry.dependents];
   const sections = [`${lead}\n\n${renderList(options, leadingRefs(entry))}`];
   if (entry.direct.size > 0 && dependents.length > 0) {
-    sections.push(`Also republished with this change:\n\n${renderList(options, dependents)}`);
+    const title = 'Also republished with this change:';
+    const list = renderList(options, dependents);
+    sections.push(
+      dependents.length > MAX_OPEN_DEPENDENTS
+        ? // GitHub renders the Markdown inside only after a blank line.
+          `<details>\n<summary>${title} ${String(dependents.length)} packages</summary>\n\n${list}\n\n</details>`
+        : `${title}\n\n${list}`,
+    );
   }
   if (options.footer) {
     sections.push(FOOTER);
