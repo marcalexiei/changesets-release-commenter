@@ -18,7 +18,7 @@ interface CollectOptions {
   published: ReadonlyArray<PublishedPackage>;
   /** From `resolveTags`, which the caller also needs to link each release. */
   tags: ReadonlyMap<string, string>;
-  /** Also report packages republished only because they depend on a directly-changed one. */
+  /** Also report packages republished only because of a directly-changed one. */
   includeDependents: boolean;
   /** commit sha -> PR number, or null when the commit has no PR. */
   commitToPullRequest: (sha: string) => Promise<number | null>;
@@ -145,6 +145,23 @@ async function changesetPullRequest(
   return pr;
 }
 
+/** The bumped ones of `names`, and every package bumped because of them, however far down. */
+function withDependents(
+  names: ReadonlyArray<string>,
+  bumps: Awaited<ReturnType<typeof versionBumps>>,
+): ReadonlySet<string> {
+  const reached = new Set(names.filter((name) => bumps.has(name)));
+  // The loop also visits what it adds.
+  for (const dep of reached) {
+    for (const [name, { updated }] of bumps) {
+      if (updated.has(dep)) {
+        reached.add(name);
+      }
+    }
+  }
+  return reached;
+}
+
 /** Credits each PR with what one version commit shipped. */
 async function collectVersion(
   options: CollectOptions,
@@ -179,9 +196,9 @@ async function collectVersion(
           credit(released, pr, { direct: [ref] });
         }
       }
-      for (const [name, { updated }] of includeDependents ? bumps : []) {
+      for (const name of includeDependents ? withDependents(names, bumps) : []) {
         const ref = refs.get(name);
-        if (ref !== undefined && names.some((dep) => bumps.has(dep) && updated.has(dep))) {
+        if (ref !== undefined) {
           credit(released, pr, { dependents: [ref] });
         }
       }

@@ -97,16 +97,16 @@ dot notation parses as a subtraction.
 
 ## Inputs
 
-| Input                | Default                        | Description                                                            |
-| -------------------- | ------------------------------ | ---------------------------------------------------------------------- |
-| `published-packages` | —, required                    | The `published-packages` output of `changesets/action`.                |
-| `github-token`       | `${{ github.token }}`          | Needs `pull-requests: write` and `issues: write`.                      |
-| `comment-on`         | `both`                         | `both`, `prs`, or `issues`.                                            |
-| `include-dependents` | `true`                         | Also report packages republished because they depend on a changed one. |
-| `link-releases`      | `true`                         | Link each `package@version` to its GitHub release page.                |
-| `footer`             | `true`                         | Add a line crediting this action at the end of each comment.           |
-| `marker-id`          | `changesets-release-commenter` | Hidden marker used to avoid double-posting.                            |
-| `dry-run`            | `false`                        | Resolve and log everything, post nothing.                              |
+| Input                | Default                        | Description                                                    |
+| -------------------- | ------------------------------ | -------------------------------------------------------------- |
+| `published-packages` | —, required                    | The `published-packages` output of `changesets/action`.        |
+| `github-token`       | `${{ github.token }}`          | Needs `pull-requests: write` and `issues: write`.              |
+| `comment-on`         | `both`                         | `both`, `prs`, or `issues`.                                    |
+| `include-dependents` | `true`                         | Also report packages republished because a dependency changed. |
+| `link-releases`      | `true`                         | Link each `package@version` to its GitHub release page.        |
+| `footer`             | `true`                         | Add a line crediting this action at the end of each comment.   |
+| `marker-id`          | `changesets-release-commenter` | Hidden marker used to avoid double-posting.                    |
+| `dry-run`            | `false`                        | Resolve and log everything, post nothing.                      |
 
 ## Outputs
 
@@ -127,7 +127,7 @@ dot notation parses as a subtraction.
 3. With `include-dependents` (default), also attributes packages republished _because_ of the
    change, listed separately. They are the only ones listed when the changed package itself was not
    published, such as a private one bundled into them. They are the packages the version commit
-   bumped whose `package.json` took the new version of the changed one.
+   bumped whose `package.json` took the new version of the changed one, or of another of them.
 4. Comments on each PR, then on the issues those PRs close, unioning the packages when several PRs
    close the same one.
 

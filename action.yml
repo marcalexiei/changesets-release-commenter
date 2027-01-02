@@ -23,7 +23,7 @@ inputs:
     required: false
     default: 'changesets-release-commenter'
   include-dependents:
-    description: 'Also report packages republished only because they depend on a directly-changed one.'
+    description: 'Also report packages republished only because they depend on a directly-changed one, or on another of these.'
     required: false
     default: 'true'
   link-releases:

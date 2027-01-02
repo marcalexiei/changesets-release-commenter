@@ -8,8 +8,8 @@ import { checkout, workspaceBase } from './fixtures/repos.js';
 
 let repo: Repo;
 
-const setVersion = (name: string, version: string): void => {
-  repo.write(`packages/${name}/package.json`, JSON.stringify({ name, version }));
+const setVersion = (name: string, version: string, dependencies?: Record<string, string>): void => {
+  repo.write(`packages/${name}/package.json`, JSON.stringify({ name, version, dependencies }));
 };
 
 /** A PR whose changeset names one package. */
@@ -157,17 +157,11 @@ describe('a changeset that gives a package the `none` bump', () => {
 
 /** Releases app and lib together, where app's range of lib goes from `before` to `after`. */
 const releaseBoth = (before: string, after: string): void => {
-  const setApp = (version: string, lib: string): void => {
-    repo.write(
-      'packages/app/package.json',
-      JSON.stringify({ name: 'app', version, dependencies: { lib } }),
-    );
-  };
-  setApp('1.0.0', before);
+  setVersion('app', '1.0.0', { lib: before });
   repo.commit('chore: depend on lib');
   change(11, 'app');
   change(12, 'lib');
-  setApp('1.0.1', after);
+  setVersion('app', '1.0.1', { lib: after });
   release([11, 12], { lib: '1.0.1' });
   repo.tag('app@1.0.1');
   repo.tag('lib@1.0.1');
@@ -190,6 +184,46 @@ describe('a package released next to one it depends on', () => {
     expect(await shipped({ app: '1.0.1', lib: '1.0.1' })).toEqual({
       11: direct('app@1.0.1'),
       12: direct('lib@1.0.1'),
+    });
+  });
+});
+
+/** app -> mid -> lib -> app, where a PR changes only lib. */
+const releaseChain = (appRange: string): void => {
+  setVersion('lib', '1.0.0', { app: 'workspace:^' });
+  setVersion('mid', '1.0.0', { lib: '^1.0.0' });
+  setVersion('app', '1.0.0', { mid: '^1.0.0' });
+  repo.commit('chore: depend on each other');
+  repo.tag('mid@1.0.0');
+  change(11, 'lib');
+  setVersion('lib', '1.0.1', { app: 'workspace:^' });
+  setVersion('mid', '1.0.1', { lib: '^1.0.1' });
+  setVersion('app', '1.0.1', { mid: appRange });
+  release([11], {});
+  repo.tag('app@1.0.1');
+  repo.tag('lib@1.0.1');
+  repo.tag('mid@1.0.1');
+};
+
+describe('a package that depends on a changed one through another', () => {
+  it('is its dependent too', async () => {
+    releaseChain('^1.0.1');
+    expect(await shipped({ app: '1.0.1', lib: '1.0.1', mid: '1.0.1' })).toEqual({
+      11: { direct: ['lib@1.0.1'], dependents: ['app@1.0.1', 'mid@1.0.1'] },
+    });
+  });
+
+  it('is its dependent when the one between is not published', async () => {
+    releaseChain('^1.0.1');
+    expect(await shipped({ app: '1.0.1', lib: '1.0.1' })).toEqual({
+      11: { direct: ['lib@1.0.1'], dependents: ['app@1.0.1'] },
+    });
+  });
+
+  it('is not when it kept its range of the one between', async () => {
+    releaseChain('^1.0.0');
+    expect(await shipped({ app: '1.0.1', lib: '1.0.1', mid: '1.0.1' })).toEqual({
+      11: { direct: ['lib@1.0.1'], dependents: ['mid@1.0.1'] },
     });
   });
 });

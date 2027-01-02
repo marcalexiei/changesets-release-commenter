@@ -7,7 +7,7 @@ interface PublishedPackage {
 interface ReleaseEntry {
   /** Packages the PR's changeset named directly. */
   direct: Set<string>;
-  /** Packages republished only because they depend on a direct one. */
+  /** Packages republished only because they depend on a direct one, or on another of these. */
   dependents: Set<string>;
 }
 
