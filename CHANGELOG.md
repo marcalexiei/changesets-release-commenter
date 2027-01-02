@@ -1,5 +1,43 @@
 # changesets-release-commenter
 
+## 0.5.0
+
+### Minor Changes
+
+- [#93](https://github.com/marcalexiei/changesets-release-commenter/pull/93) [`a39ac94`](https://github.com/marcalexiei/changesets-release-commenter/commit/a39ac946711c8e2f10c758b801908844ea55986b) - feat: collapse the republished dependents in a comment when there are more than five
+
+- [#93](https://github.com/marcalexiei/changesets-release-commenter/pull/93) [`a39ac94`](https://github.com/marcalexiei/changesets-release-commenter/commit/a39ac946711c8e2f10c758b801908844ea55986b) - feat!: never read the changelog, so any generator works, or none
+  
+  The `resolve-via` input is gone. Dependents come from the `package.json` files the release changed, which also lists them for custom generators that leave out the commits, and follows the whole chain: a package that depends on a changed one only through another is now listed too.
+  
+  Only Changesets v3 is supported: a prerelease versioned with v2, which was credited from the changelog, now credits nobody.
+
+### Patch Changes
+
+- [#93](https://github.com/marcalexiei/changesets-release-commenter/pull/93) [`a39ac94`](https://github.com/marcalexiei/changesets-release-commenter/commit/a39ac946711c8e2f10c758b801908844ea55986b) - fix: stop crediting PRs that only renamed a changeset, and read changesets with non-ASCII names
+  
+  A commit GitHub does not know no longer fails the run.
+
+- [#93](https://github.com/marcalexiei/changesets-release-commenter/pull/93) [`a39ac94`](https://github.com/marcalexiei/changesets-release-commenter/commit/a39ac946711c8e2f10c758b801908844ea55986b) - fix: credit the original PRs after a version commit is reverted and redone, and ignore packages a changeset gives the `none` bump
+
+- [#93](https://github.com/marcalexiei/changesets-release-commenter/pull/93) [`a39ac94`](https://github.com/marcalexiei/changesets-release-commenter/commit/a39ac946711c8e2f10c758b801908844ea55986b) - fix: read changesets with a `_` metadata block, and skip an unreadable one with a warning instead of failing the run
+
+- [#93](https://github.com/marcalexiei/changesets-release-commenter/pull/93) [`a39ac94`](https://github.com/marcalexiei/changesets-release-commenter/commit/a39ac946711c8e2f10c758b801908844ea55986b) - fix: list the dependents a PR shipped in when its own package was not published, instead of an empty list
+
+- [#93](https://github.com/marcalexiei/changesets-release-commenter/pull/93) [`a39ac94`](https://github.com/marcalexiei/changesets-release-commenter/commit/a39ac946711c8e2f10c758b801908844ea55986b) - fix: list each package once on an issue that several PRs close, and never comment twice on it after a failed lookup
+
+- [#98](https://github.com/marcalexiei/changesets-release-commenter/pull/98) [`c70cb2c`](https://github.com/marcalexiei/changesets-release-commenter/commit/c70cb2cdf11f3cd8952bf13f70efe902800f5e0c) - fix: read a `.changeset` folder that is not at the repository's root
+
+- [#93](https://github.com/marcalexiei/changesets-release-commenter/pull/93) [`a39ac94`](https://github.com/marcalexiei/changesets-release-commenter/commit/a39ac946711c8e2f10c758b801908844ea55986b) - fix: credit the PRs of a prerelease, and of the stable release after it, instead of none or the version PR
+
+- [#93](https://github.com/marcalexiei/changesets-release-commenter/pull/93) [`a39ac94`](https://github.com/marcalexiei/changesets-release-commenter/commit/a39ac946711c8e2f10c758b801908844ea55986b) - fix: credit the PR that added a changeset when a shallow clone ends after it, instead of an unrelated one
+
+- [#93](https://github.com/marcalexiei/changesets-release-commenter/pull/93) [`a39ac94`](https://github.com/marcalexiei/changesets-release-commenter/commit/a39ac946711c8e2f10c758b801908844ea55986b) - fix: credit the PRs of a version that a later one superseded before it was published
+
+- [#93](https://github.com/marcalexiei/changesets-release-commenter/pull/93) [`a39ac94`](https://github.com/marcalexiei/changesets-release-commenter/commit/a39ac946711c8e2f10c758b801908844ea55986b) - fix: find the PRs of a version published late, after an unrelated version commit or a partly failed publish
+
+- [#93](https://github.com/marcalexiei/changesets-release-commenter/pull/93) [`a39ac94`](https://github.com/marcalexiei/changesets-release-commenter/commit/a39ac946711c8e2f10c758b801908844ea55986b) - fix: credit the PRs of a release versioned on another branch
+
 ## 0.4.0
 
 ### Minor Changes
